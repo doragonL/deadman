@@ -12,8 +12,9 @@ export function loadProgress() {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return createDefaultData();
     const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return createDefaultData();
     return {
-      unlockedIndex: typeof parsed.unlockedIndex === "number" ? parsed.unlockedIndex : 0,
+      unlockedIndex: Number.isFinite(parsed.unlockedIndex) ? parsed.unlockedIndex : 0,
       stages: parsed.stages && typeof parsed.stages === "object" ? parsed.stages : {}
     };
   } catch {
@@ -21,22 +22,36 @@ export function loadProgress() {
   }
 }
 
-export function saveStageResult(stageId, stageIndex, type) {
-  const data = loadProgress();
-  if (!data.stages[stageId]) {
-    data.stages[stageId] = { clear: false, asleep: false };
-  }
-  if (type === "clear") {
-    data.stages[stageId].clear = true;
-    data.unlockedIndex = Math.max(data.unlockedIndex, stageIndex + 1);
-  } else if (type === "asleep") {
-    data.stages[stageId].asleep = true;
-    data.unlockedIndex = Math.max(data.unlockedIndex, stageIndex + 1);
-  }
+export function saveProgress(data) {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
   } catch {
-    // ストレージ容量制限時は無視
+    // 書き込みに失敗してもゲームは止めない
   }
+}
+
+export function saveStageResult(stageId, result) {
+  const data = loadProgress();
+  const previous = data.stages[stageId] ?? {};
+  data.stages[stageId] = {
+    ...previous,
+    ...result,
+    completedAt: Date.now()
+  };
+  if (result.clear === "front") {
+    const index = STAGES_INDEX[stageId];
+    if (Number.isFinite(index)) {
+      data.unlockedIndex = Math.max(data.unlockedIndex, Math.min(index + 1, 4));
+    }
+  }
+  saveProgress(data);
   return data;
 }
+
+const STAGES_INDEX = {
+  school_night: 0,
+  konbini_night: 1,
+  shrine_night: 2,
+  backrooms_silent: 3,
+  bedroom_late_night: 4
+};

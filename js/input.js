@@ -2,69 +2,46 @@ export class InputController {
   constructor(targetEl) {
     this.targetEl = targetEl;
     this.isHolding = false;
-    this.idleSec = 0;
-    this.onFirstInteract = null;
-    this._interacted = false;
-
-    this._onPointerDown = this._handlePointerDown.bind(this);
-    this._onPointerUp = this._handlePointerUp.bind(this);
-    this._onKeyDown = this._handleKeyDown.bind(this);
-    this._onKeyUp = this._handleKeyUp.bind(this);
-
-    targetEl.addEventListener("pointerdown", this._onPointerDown, { passive: false });
-    window.addEventListener("pointerup", this._onPointerUp);
-    window.addEventListener("pointercancel", this._onPointerUp);
-    window.addEventListener("blur", this._onPointerUp);
-    window.addEventListener("keydown", this._onKeyDown);
-    window.addEventListener("keyup", this._onKeyUp);
+    this.onHoldStart = null;
+    this.onHoldEnd = null;
   }
 
-  _notifyFirstInteract() {
-    if (!this._interacted) {
-      this._interacted = true;
-      if (this.onFirstInteract) this.onFirstInteract();
-    }
-  }
-
-  _handlePointerDown(e) {
-    if (e.target.closest("button") || e.target.closest(".overlay:not(.hidden)")) {
-      return;
-    }
-    e.preventDefault();
-    this.isHolding = true;
-    this.idleSec = 0;
-    this._notifyFirstInteract();
-  }
-
-  _handlePointerUp() {
-    this.isHolding = false;
-  }
-
-  _handleKeyDown(e) {
-    if (e.code === "Space" && !e.repeat) {
+  attach() {
+    this.targetEl.addEventListener("pointerdown", (e) => {
       e.preventDefault();
+      if (this.isHolding) return;
       this.isHolding = true;
-      this.idleSec = 0;
-      this._notifyFirstInteract();
-    }
-  }
-
-  _handleKeyUp(e) {
-    if (e.code === "Space") {
+      if (this.onHoldStart) this.onHoldStart();
+    });
+    this.targetEl.addEventListener("pointerup", () => {
+      if (!this.isHolding) return;
       this.isHolding = false;
-    }
-  }
-
-  reset() {
-    this.isHolding = false;
-    this.idleSec = 0;
-  }
-
-  update(dt) {
-    if (this.isHolding) {
-      this.idleSec = 0;
-    } else {
-      this.idleSec += dt;
-    }
+      if (this.onHoldEnd) this.onHoldEnd();
+    });
+    this.targetEl.addEventListener("pointercancel", () => {
+      if (!this.isHolding) return;
+      this.isHolding = false;
+      if (this.onHoldEnd) this.onHoldEnd();
+    });
+    this.targetEl.addEventListener("pointerleave", () => {
+      if (!this.isHolding) return;
+      this.isHolding = false;
+      if (this.onHoldEnd) this.onHoldEnd();
+    });
+    window.addEventListener("keydown", (e) => {
+      if (e.code === "Space" && !e.repeat) {
+        e.preventDefault();
+        if (this.isHolding) return;
+        this.isHolding = true;
+        if (this.onHoldStart) this.onHoldStart();
+      }
+    });
+    window.addEventListener("keyup", (e) => {
+      if (e.code === "Space") {
+        if (!this.isHolding) return;
+        this.isHolding = false;
+        if (this.onHoldEnd) this.onHoldEnd();
+      }
+    });
   }
 }

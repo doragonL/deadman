@@ -3,378 +3,441 @@ import { STATES } from "./stateMachine.js";
 const COLOR_BLACK = "#000000";
 const COLOR_RED = "#A00D0D";
 
+// 1-bit赤黒ディザリングパターン（粗・中・密）
+function createDitherPattern({ size, cells, alpha }) {
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext("2d");
+  ctx.clearRect(0, 0, size, size);
+  ctx.fillStyle = COLOR_RED;
+  for (let y = 0; y < size; y += cells) {
+    for (let x = 0; x < size; x += cells) {
+      const on = ((x / cells + y / cells) % 2 === 0);
+      if (on) {
+        ctx.globalAlpha = alpha;
+        ctx.fillRect(x, y, cells, cells);
+      }
+    }
+  }
+  ctx.globalAlpha = 1;
+  return canvas;
+}
+
+function createMissingImage() {
+  const img = new Image();
+  img.src = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+  return img;
+}
+
 export class Renderer {
   constructor(canvas) {
     this.canvas = canvas;
     this.ctx = canvas.getContext("2d");
-    this.images = new Map();
-    this.width = 0;
-    this.height = 0;
     this.time = 0;
-
-    this.resize();
-    window.addEventListener("resize", () => this.resize());
+    this.shake = 0;
+    this.ditherCoarse = createDitherPattern({ size: 8, cells: 4, alpha: 0.36 });
+    this.ditherMedium = createDitherPattern({ size: 8, cells: 2, alpha: 0.5 });
+    this.ditherDense = createDitherPattern({ size: 8, cells: 1, alpha: 0.8 });
+    this.assetStatus = {};
+    this.guardianImages = {};
+    this.currentSpriteKey = null;
+    this.spriteSliceCache = new Map();
+    this._resize();
+    window.addEventListener("resize", () => this._resize());
   }
 
-  resize() {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    this.width = window.innerWidth;
-    this.height = window.innerHeight;
-    this.canvas.width = Math.floor(this.width * dpr);
-    this.canvas.height = Math.floor(this.height * dpr);
-    this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    this.ctx.imageSmoothingEnabled = false;
+  _resize() {
+    const rect = this.canvas.getBoundingClientRect();
+    this.canvas.width = Math.max(1, Math.floor(rect.width));
+    this.canvas.height = Math.max(1, Math.floor(rect.height));
   }
 
-  preloadStage(stage) {
-    const src = stage.guardian.sprite;
-    if (this.images.has(src)) return;
-    const img = new Image();
-    const record = { img, loaded: false, failed: false };
-    img.onload = () => {
-      record.loaded = true;
-    };
-    img.onerror = () => {
-      record.failed = true;
-    };
-    img.src = src;
-    this.images.set(src, record);
+  async loadGuardianImages(stage) {
+    const base = stage.spriteBase;
+    const png = `./assets/entities/${base}.png`;
+    const jpg = `./assets/entities/${base}.jpg`;
+    const record = { basePath: `./assets/entities/${base}`, status: "missing", img: null };
+    this.assetStatus[base] = record;
+    const pngImg = await this._loadImage(png);
+    if (pngImg) {
+      record.status = "ready";
+      record.img = pngImg;
+      this.guardianImages[base] = pngImg;
+      return;
+    }
+    const jpgImg = await this._loadImage(jpg);
+    if (jpgImg) {
+      record.status = "ready";
+      record.img = jpgImg;
+      this.guardianImages[base] = jpgImg;
+      return;
+    }
+    record.status = "missing";
+    record.img = null;
   }
 
-  draw(dt, machine, input) {
-    this.time += dt;
+  _loadImage(url) {
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => resolve(null);
+      img.src = url;
+    });
+  }
+
+  // 画像を4分割してパーツ分割の2.5Dアニメーション用の画像を返す（縦に並んだ頭・胴・手・髪の順）
+  _getGuardianSlices(img) {
+    if (!img) return null;
+    if (this.spriteSliceCache.has(img)) return this.spriteSliceCache.get(img);
+    const sliceHeight = Math.floor(img.naturalHeight / 4);
+    if (sliceHeight <= 0) return null;
+    const slices = [];
+    for (let i = 0; i < 4; i++) {
+      const sliceCanvas = document.createElement("canvas");
+      sliceCanvas.width = img.naturalWidth;
+      sliceCanvas.height = sliceHeight;
+      const ctx = sliceCanvas.getContext("2d");
+      ctx.drawImage(img, 0, i * sliceHeight, img.naturalWidth, sliceHeight, 0, 0, img.naturalWidth, sliceHeight);
+      slices.push(sliceCanvas);
+    }
+    this.spriteSliceCache.set(img, slices);
+    return slices;
+  }
+
+  draw(machine, stage, globalDim) {
     const ctx = this.ctx;
-    const w = this.width;
-    const h = this.height;
+    const w = this.canvas.width;
+    const h = this.canvas.height;
+    this.time += 1 / 60;
+    if (machine.state === STATES.EXPLORE) {
+      this.shake = Math.min(1.5, this.shake + 0.25);
+    } else {
+      this.shake = Math.max(0, this.shake - 0.12);
+    }
+    const shakeX = this.shake * Math.sin(this.time * 38);
+    const shakeY = this.shake * Math.cos(this.time * 29);
 
-    // 画面全体を深黒でクリア
+    // 微かな残像を残しつつ漆黒へ戻す（完全消去ではなくアナログホラー風の余韻）
     ctx.globalCompositeOperation = "source-over";
-    ctx.globalAlpha = 1;
+    ctx.globalAlpha = 0.82;
     ctx.fillStyle = COLOR_BLACK;
     ctx.fillRect(0, 0, w, h);
+    ctx.globalAlpha = 1;
 
-    // Sleep Dimmer：HIDE継続で輝度を緩やかに落とし、ASLEEPで30秒かけて0へ
-    let globalDim = 1;
-    if (machine.state === STATES.HIDE) {
-      const sleepRatio = Math.min(1, input.idleSec / machine.stage.sleepThresholdSec);
-      const breath = 0.5 + 0.5 * Math.sin(this.time * (Math.PI / 3.2));
-      const baseDim = 1 - sleepRatio * 0.72;
-      globalDim = Math.max(0.14, baseDim * (0.7 + 0.3 * breath));
-    } else if (machine.state === STATES.ASLEEP) {
-      globalDim = Math.max(0, 0.28 * (1 - machine.sleepFade));
-    } else if (machine.state === STATES.CAUGHT) {
-      // 発見後の静かなフェードアウト（白フラッシュなし）
-      const fadeOut = Math.max(0, 1 - Math.max(0, machine.stateTime - 1.6) / 1.0);
-      globalDim = fadeOut;
-    }
-
-    if (globalDim <= 0.004) return;
-
-    // 前進時の微かな縦揺れ & 壁際への寄り
-    const walkBob =
-      machine.state === STATES.EXPLORE || (machine.state === STATES.APPROACH && input.isHolding)
-        ? Math.sin(machine.stepAccum * Math.PI) * 5
-        : 0;
-    const leanX = -machine.hideLean * (w * 0.14);
-
-    ctx.save();
-    ctx.translate(leanX, walkBob);
-
-    // 1. 最小限の環境1-bit線画
-    this._drawEnvironmentProp(ctx, w, h, machine, globalDim);
-
-    // 2. 2.5Dパーツ分割アニメーションによる番人描画
-    this._drawGuardian25D(ctx, w, h, machine, globalDim);
-
-    ctx.restore();
-
-    // 3. 壁際潜伏時の手前の壁（漆黒＋1pxの赤縁）
-    if (machine.hideLean > 0.04) {
-      const wallW = Math.floor(w * 0.26 * machine.hideLean);
-      ctx.globalCompositeOperation = "source-over";
-      ctx.globalAlpha = 1;
+    if (globalDim <= 0.004) {
       ctx.fillStyle = COLOR_BLACK;
-      ctx.fillRect(0, 0, wallW, h);
-      ctx.globalAlpha = 0.45 * globalDim;
-      ctx.fillStyle = COLOR_RED;
-      ctx.fillRect(wallW, 0, 1, h);
-    }
-
-    // 4. 途切れた円弧の波紋（Broken Arc Ripples）
-    this._drawRipples(ctx, w, h, machine, globalDim);
-
-    // 5. 下部の静かな状態表示
-    this._drawStatusText(ctx, w, h, machine, globalDim);
-  }
-
-  _drawEnvironmentProp(ctx, w, h, machine, globalDim) {
-    const phase = ((machine.steps + machine.stepAccum) % 4) / 4;
-    const scale = 0.44 + phase * 0.86;
-    const cx = w * 0.5;
-    const cy = h * 0.48;
-    const bw = w * 0.54 * scale;
-    const bh = h * 0.42 * scale;
-
-    ctx.save();
-    ctx.strokeStyle = COLOR_RED;
-    ctx.lineWidth = 1;
-    ctx.globalAlpha = (0.12 + phase * 0.24) * globalDim;
-
-    const type = machine.stage.propType;
-    if (type === "window") {
-      const x = Math.floor(cx - bw * 0.65);
-      const y = Math.floor(cy - bh * 0.55);
-      const ww = Math.floor(bw * 0.55);
-      const wh = Math.floor(bh);
-      ctx.strokeRect(x, y, ww, wh);
-      ctx.beginPath();
-      ctx.moveTo(x, Math.floor(y + wh * 0.5));
-      ctx.lineTo(x + ww, Math.floor(y + wh * 0.5));
-      ctx.stroke();
-    } else if (type === "shelf") {
-      const x = Math.floor(cx - bw * 0.6);
-      const y = Math.floor(cy - bh * 0.4);
-      for (let i = 0; i < 4; i++) {
-        const ly = Math.floor(y + (bh * i) / 3);
-        ctx.beginPath();
-        ctx.moveTo(x, ly);
-        ctx.lineTo(Math.floor(x + bw * 1.2), ly);
-        ctx.stroke();
-      }
-    } else if (type === "torii") {
-      const topY = Math.floor(cy - bh * 0.55);
-      ctx.beginPath();
-      ctx.moveTo(Math.floor(cx - bw * 0.72), topY);
-      ctx.lineTo(Math.floor(cx + bw * 0.72), topY);
-      ctx.moveTo(Math.floor(cx - bw * 0.42), topY);
-      ctx.lineTo(Math.floor(cx - bw * 0.42), Math.floor(cy + bh * 0.65));
-      ctx.moveTo(Math.floor(cx + bw * 0.42), topY);
-      ctx.lineTo(Math.floor(cx + bw * 0.42), Math.floor(cy + bh * 0.65));
-      ctx.stroke();
-    } else if (type === "door") {
-      const slitW = Math.max(14, Math.floor(bw * 0.16));
-      ctx.strokeRect(
-        Math.floor(cx - slitW / 2),
-        Math.floor(cy - bh * 0.7),
-        slitW,
-        Math.floor(bh * 1.4)
-      );
-    } else {
-      ctx.beginPath();
-      ctx.moveTo(Math.floor(cx - bw * 0.52), Math.floor(cy - bh * 0.7));
-      ctx.lineTo(Math.floor(cx - bw * 0.52), Math.floor(cy + bh * 0.7));
-      ctx.moveTo(Math.floor(cx + bw * 0.52), Math.floor(cy - bh * 0.7));
-      ctx.lineTo(Math.floor(cx + bw * 0.52), Math.floor(cy + bh * 0.7));
-      ctx.stroke();
-    }
-
-    ctx.restore();
-  }
-
-  _drawGuardian25D(ctx, w, h, machine, globalDim) {
-    let baseAlpha = 0;
-    let scale = 0.55;
-    let offsetX = 0;
-    let motionIntensity = 1;
-
-    if (machine.state === STATES.APPROACH) {
-      const p = machine.approachProgress;
-      const flicker = 0.78 + 0.22 * Math.sin(this.time * (5 + p * 8));
-      baseAlpha = Math.max(0, (p - 0.28) / 0.72) * 0.62 * flicker;
-      scale = 0.4 + p * 0.34;
-      offsetX = -machine.passingDir * (1 - p) * w * 0.22;
-      motionIntensity = 0.8 + p * 0.5;
-    } else if (machine.state === STATES.PASSING) {
-      const p = machine.passingProgress;
-      const arc = Math.sin(p * Math.PI);
-      const driftFlicker = 0.88 + 0.12 * Math.sin(this.time * 4.5);
-      baseAlpha = (0.28 + arc * 0.72) * driftFlicker;
-      scale = 0.74 + arc * 0.18;
-      offsetX = (p - 0.5) * w * 0.78 * machine.passingDir;
-      motionIntensity = 1.15;
-    } else if (machine.state === STATES.CAUGHT) {
-      const loom = Math.min(1, machine.stateTime / 0.8);
-      baseAlpha = 0.92;
-      scale = 0.95 + loom * 0.28;
-      offsetX = 0;
-      motionIntensity = 1.65;
-    } else {
+      ctx.fillRect(0, 0, w, h);
       return;
     }
 
-    const alpha = Math.min(1, baseAlpha * globalDim);
-    if (alpha <= 0.01) return;
-
-    const guardian = machine.stage.guardian;
-    const record = this.images.get(guardian.sprite);
-    const centerX = w * 0.5 + offsetX;
-    const centerY = h * guardian.originY + Math.sin(this.time * 0.9) * 6;
-    const baseSize = Math.min(w, h) * 0.76 * scale;
-
     ctx.save();
-    ctx.globalCompositeOperation = "lighter";
-    ctx.globalAlpha = alpha;
+    ctx.translate(shakeX, shakeY);
 
-    if (record && record.loaded) {
-      // 画像を定義済みパーツ（頭・体・手・髪/袖）に分割して2.5Dアニメーション合成
-      const img = record.img;
-      const imgAspect = img.width / img.height;
-      const totalW = imgAspect >= 1 ? baseSize : baseSize * imgAspect;
-      const totalH = imgAspect >= 1 ? baseSize / imgAspect : baseSize;
+    const dist = machine.distance;
+    const hideLean = machine.hideLean;
 
-      for (const part of guardian.parts) {
-        const t = this.time * motionIntensity + part.phase;
-        const dx = Math.sin(t * part.swayFreq) * part.swayX * scale;
-        const dy = Math.cos(t * (part.swayFreq * 0.85)) * part.swayY * scale;
-        const trembleX = part.tremble ? (Math.sin(this.time * 26 + part.phase) * part.tremble * scale) : 0;
-        const trembleY = part.tremble ? (Math.cos(this.time * 31 + part.phase) * part.tremble * scale) : 0;
-        const rot = Math.sin(t * part.rotFreq) * part.rotAmp;
+    // 視界が少し開ける／狭まる
+    const horizon = h * (0.32 + 0.12 * hideLean);
+    const vanishingX = w * 0.5;
+    const floorTop = horizon;
 
-        const sx = Math.floor(part.sx * img.width);
-        const sy = Math.floor(part.sy * img.height);
-        const sw = Math.floor(part.sw * img.width);
-        const sh = Math.floor(part.sh * img.height);
-        const dw = part.sw * totalW;
-        const dh = part.sh * totalH;
-
-        const px = centerX + part.ox * totalW + dx + trembleX;
-        const py = centerY + part.oy * totalH + dy + trembleY;
-
-        ctx.save();
-        ctx.translate(px, py);
-        ctx.rotate(rot);
-        ctx.drawImage(img, sx, sy, sw, sh, -dw / 2, -dh / 2, dw, dh);
-        ctx.restore();
-      }
-    } else {
-      // 画像未配置時でもパーツ別に動く1-bitプロシージャル番人を描画
-      this._drawProceduralGuardian25D(ctx, centerX, centerY, baseSize, guardian.silhouetteType, motionIntensity);
-    }
-
-    ctx.restore();
-  }
-
-  _drawProceduralGuardian25D(ctx, cx, cy, size, type, intensity) {
-    const t = this.time * intensity;
-    const s = size * 0.45;
-    ctx.strokeStyle = COLOR_RED;
+    // 背景の校舎のシルエット（遠景）
+    const farShift = (dist * 2.8) % 240;
+    ctx.globalAlpha = 0.24;
     ctx.fillStyle = COLOR_RED;
-    ctx.lineWidth = Math.max(1, Math.floor(size * 0.008));
-
-    // 体（ゆっくり揺れる）
-    ctx.save();
-    ctx.translate(cx + Math.sin(t * 0.6) * 4, cy + Math.cos(t * 0.5) * 3);
-    ctx.rotate(Math.sin(t * 0.45) * 0.04);
     ctx.beginPath();
-    if (type === "upside_down") {
-      ctx.moveTo(-s * 0.35, -s * 0.35);
-      ctx.lineTo(s * 0.35, -s * 0.35);
-      ctx.lineTo(s * 0.16, 0);
-      ctx.lineTo(-s * 0.16, 0);
-      ctx.closePath();
-    } else {
-      ctx.moveTo(-s * 0.28, -s * 0.1);
-      ctx.lineTo(s * 0.28, -s * 0.1);
-      ctx.lineTo(s * 0.42, s * 0.78);
-      ctx.lineTo(-s * 0.42, s * 0.78);
-      ctx.closePath();
-    }
-    ctx.stroke();
-    ctx.restore();
+    ctx.moveTo(0, h * 0.66);
+    ctx.lineTo(w * 0.25, h * 0.66);
+    ctx.lineTo(w * 0.25, h * 0.46);
+    ctx.lineTo(w * 0.42, h * 0.46);
+    ctx.lineTo(w * 0.42, h * 0.52);
+    ctx.lineTo(w * 0.6, h * 0.52);
+    ctx.lineTo(w * 0.6, h * 0.44);
+    ctx.lineTo(w * 0.78, h * 0.44);
+    ctx.lineTo(w * 0.78, h * 0.66);
+    ctx.lineTo(w, h * 0.66);
+    ctx.closePath();
+    ctx.fill();
+    ctx.globalAlpha = 1;
 
-    // 頭（不自然に傾く）
-    const headY = type === "upside_down" ? cy + s * 0.18 : cy - s * 0.34;
+    // 遠景の窓明かり（奥行きの奥の点滅）
     ctx.save();
-    ctx.translate(cx + Math.sin(t * 0.85) * 3, headY + Math.cos(t * 0.7) * 3);
-    ctx.rotate(Math.sin(t * 0.65) * 0.22);
-    ctx.beginPath();
-    ctx.ellipse(0, 0, s * 0.2, s * 0.26, 0, 0, Math.PI * 2);
-    ctx.stroke();
-    // 目のない空洞
-    ctx.fillRect(-s * 0.09, -s * 0.04, s * 0.06, s * 0.07);
-    ctx.fillRect(s * 0.03, -s * 0.04, s * 0.06, s * 0.07);
-    // 揺れる髪（逆さま・神職）
-    if (type === "upside_down" || type === "shrine_priest") {
-      for (let i = -3; i <= 3; i++) {
-        const sway = Math.sin(t * 1.3 + i * 0.7) * s * 0.06;
-        ctx.beginPath();
-        ctx.moveTo(i * s * 0.05, s * 0.2);
-        ctx.quadraticCurveTo(i * s * 0.06 + sway, s * 0.42, i * s * 0.05 - sway, s * 0.62);
-        ctx.stroke();
-      }
+    ctx.globalAlpha = 0.2 + 0.06 * Math.sin(this.time * 1.3);
+    ctx.fillStyle = COLOR_RED;
+    for (let i = 0; i < 6; i++) {
+      const wx = ((i * 137 + farShift) % (w + 80)) - 40;
+      const wy = h * (0.5 + (i % 3) * 0.02);
+      ctx.fillRect(wx, wy, 5, 5);
     }
     ctx.restore();
 
-    // 左右の手と震える指
-    const sides = [-1, 1];
-    for (const side of sides) {
-      const trembleX = Math.sin(this.time * 24 + side) * 2.2;
-      const trembleY = Math.cos(this.time * 29 + side) * 2.2;
-      const handX = cx + side * s * 0.46 + trembleX;
-      const handY = cy + (type === "upside_down" ? -s * 0.08 : s * 0.18) + Math.sin(t * 1.1 + side) * 6 + trembleY;
-
-      ctx.save();
-      ctx.translate(handX, handY);
-      ctx.rotate(side * 0.25 + Math.sin(t * 1.4 + side) * 0.12);
-      for (let f = -2; f <= 2; f++) {
-        const fingerTremble = Math.sin(this.time * 18 + f + side) * 0.08;
-        ctx.beginPath();
-        ctx.moveTo(0, 0);
-        ctx.lineTo(
-          Math.sin(f * 0.22 + fingerTremble) * s * 0.26,
-          Math.cos(f * 0.22 + fingerTremble) * s * 0.28
-        );
-        ctx.stroke();
-      }
-      ctx.restore();
-    }
-  }
-
-  _drawRipples(ctx, w, h, machine, globalDim) {
-    ctx.save();
-    ctx.globalCompositeOperation = "lighter";
+    // 廊下の消失点と床・天井の構造線（中景）
+    const wallTop = h * 0.16;
+    const wallBottom = h * 0.78;
     ctx.strokeStyle = COLOR_RED;
+    ctx.globalAlpha = 0.35;
     ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, wallTop);
+    ctx.lineTo(w, wallTop);
+    ctx.moveTo(0, wallBottom);
+    ctx.lineTo(w, wallBottom);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(0, wallTop);
+    ctx.lineTo(vanishingX, floorTop);
+    ctx.moveTo(w, wallTop);
+    ctx.lineTo(vanishingX, floorTop);
+    ctx.moveTo(0, wallBottom);
+    ctx.lineTo(vanishingX, floorTop);
+    ctx.moveTo(w, wallBottom);
+    ctx.lineTo(vanishingX, floorTop);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
 
-    for (const rp of machine.ripples) {
-      ctx.globalAlpha = rp.alpha * 0.85 * globalDim;
-      const rx = rp.x * w;
-      const ry = rp.y * h;
-      for (const seg of rp.segments) {
+    // 3層パララックスで流れる廊下の区画
+    const segments = stage.corridorSegments ?? [];
+    const segWidth = w * 0.32;
+    const corridorShift = (dist * 26) % segWidth;
+    for (let i = -1; i < 4; i++) {
+      const idx = ((Math.floor(dist / 2) + i) % segments.length + segments.length) % segments.length;
+      const seg = segments[idx];
+      if (!seg) continue;
+      const rx0 = i * segWidth - corridorShift;
+      const rx1 = rx0 + segWidth;
+      const ty0 = h * 0.24;
+      const ty1 = h * 0.7;
+      const by0 = h * 0.3;
+      const by1 = h * 0.66;
+      const depthAlpha = Math.max(0.12, 1 - Math.abs(i - 1) * 0.28);
+      if (seg.left === "window_far") {
+        const wx0 = rx0 + segWidth * 0.14;
+        const wx1 = rx0 + segWidth * 0.86;
+        const wy0 = ty0 + (ty1 - ty0) * 0.1;
+        const wy1 = ty1 - (ty1 - ty0) * 0.16;
+        ctx.strokeStyle = COLOR_RED;
+        ctx.globalAlpha = 0.5 * depthAlpha;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(wx0, wy0, wx1 - wx0, wy1 - wy0);
+        ctx.globalAlpha = 0.28 * depthAlpha;
         ctx.beginPath();
-        ctx.arc(rx, ry, rp.r, seg.start, seg.end);
+        ctx.moveTo((wx0 + wx1) / 2, wy0);
+        ctx.lineTo((wx0 + wx1) / 2, wy1);
+        ctx.moveTo(wx0, (wy0 + wy1) / 2);
+        ctx.lineTo(wx1, (wy0 + wy1) / 2);
         ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
+      if (seg.right === "locker") {
+        const lx0 = rx0 + segWidth * 0.14;
+        const lx1 = rx0 + segWidth * 0.86;
+        const ly0 = ty0 + (ty1 - ty0) * 0.12;
+        const ly1 = ty1 - (ty1 - ty0) * 0.2;
+        ctx.strokeStyle = COLOR_RED;
+        ctx.globalAlpha = 0.5 * depthAlpha;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(lx0, ly0, lx1 - lx0, ly1 - ly0);
+        ctx.globalAlpha = 0.3 * depthAlpha;
+        ctx.beginPath();
+        ctx.moveTo(lx0, ly0 + (ly1 - ly0) * 0.5);
+        ctx.lineTo(lx1, ly0 + (ly1 - ly0) * 0.5);
+        ctx.moveTo((lx0 + lx1) / 2, ly0);
+        ctx.lineTo((lx0 + lx1) / 2, ly1);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      } else if (seg.right === "bulletin") {
+        const nt0 = ty0 + (by0 - ty0) * 0.26;
+        const nb0 = ty0 + (by0 - ty0) * 0.56;
+        const nt1 = ty1 + (by1 - ty1) * 0.26;
+        const nb1 = ty1 + (by1 - ty1) * 0.56;
+        ctx.strokeStyle = COLOR_RED;
+        ctx.globalAlpha = 0.4 * depthAlpha;
+        ctx.beginPath();
+        ctx.moveTo(rx0, nt0);
+        ctx.lineTo(rx1, nt1);
+        ctx.lineTo(rx1, nb1);
+        ctx.lineTo(rx0, nb0);
+        ctx.closePath();
+        ctx.stroke();
+      } else if (seg.right === "classroom_door") {
+        const dt0 = ty0 + (by0 - ty0) * 0.14;
+        const dt1 = ty1 + (by1 - ty1) * 0.14;
+        ctx.strokeStyle = COLOR_RED;
+        ctx.globalAlpha = 0.46 * depthAlpha;
+        ctx.beginPath();
+        ctx.moveTo(rx0, dt0);
+        ctx.lineTo(rx1, dt1);
+        ctx.lineTo(rx1, by1);
+        ctx.lineTo(rx0, by0);
+        ctx.closePath();
+        ctx.stroke();
+      } else if (seg.right === "exit_sign") {
+        const st0 = ty0 + (by0 - ty0) * 0.12;
+        const sb0 = ty0 + (by0 - ty0) * 0.2;
+        const st1 = ty1 + (by1 - ty1) * 0.12;
+        const sb1 = ty1 + (by1 - ty1) * 0.2;
+        const pulse = 0.45 + 0.4 * Math.sin(this.time * 2.2 + i);
+        ctx.fillStyle = this.ditherDense;
+        ctx.globalAlpha = pulse * depthAlpha;
+        ctx.beginPath();
+        ctx.moveTo(rx0, st0);
+        ctx.lineTo(rx1, st1);
+        ctx.lineTo(rx1, sb1);
+        ctx.lineTo(rx0, sb0);
+        ctx.closePath();
+        ctx.fill();
       }
     }
 
+    // 近景の床の窓明かり反射
+    ctx.save();
+    ctx.globalAlpha = 0.16;
+    ctx.fillStyle = COLOR_RED;
+    for (let i = 0; i < 3; i++) {
+      const fx = ((i * 260 + dist * 18) % (w + 200)) - 100;
+      ctx.fillRect(fx, h * 0.74 + i * 8, 120, 2);
+    }
+    ctx.restore();
+
+    // 潜伏時は手前の壁のディザリング質感を画面手前に押し出す
+    this._drawForegroundHideWall(ctx, w, h, machine);
+
+    // 番人の描画（画像を4分割してパーツごとに動かす2.5D）
+    this._drawGuardian25D(ctx, w, h, machine, stage);
+
+    // 波紋
+    this._drawRipples(ctx, w, h, machine);
+
+    ctx.restore();
+
+    this._drawStatusText(ctx, w, h, machine, stage);
+    this._drawMissingAssetNotice(ctx, w, h, stage);
+  }
+
+  _drawForegroundHideWall(ctx, w, h, machine) {
+    const hideLean = machine.hideLean;
+    if (hideLean <= 0.01) return;
+    const base = Math.max(0, Math.min(1, hideLean));
+    ctx.save();
+    ctx.globalAlpha = Math.min(0.85, 0.52 + 0.33 * base);
+    const wallY = h * (0.52 - 0.16 * base);
+    ctx.fillStyle = this.ditherMedium;
+    ctx.fillRect(-w * 0.05, wallY, w * 1.1, h - wallY);
+    ctx.fillStyle = this.ditherDense;
+    ctx.fillRect(-w * 0.05, wallY + h * 0.12, w * 1.1, h * 0.08);
+    ctx.strokeStyle = COLOR_RED;
+    ctx.globalAlpha = 0.28 * base;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, wallY);
+    ctx.lineTo(w, wallY);
+    ctx.stroke();
     ctx.restore();
   }
 
-  _drawStatusText(ctx, w, h, machine, globalDim) {
-    let text = "";
-    if (machine.state === STATES.EXPLORE) {
-      text = "歩いている……";
-    } else if (machine.state === STATES.HIDE) {
-      text = machine.stage.hideLabel;
-    } else if (machine.state === STATES.APPROACH) {
-      text = "何かが近づいている";
-    } else if (machine.state === STATES.PASSING) {
-      text = "すぐ近くを通り過ぎている……";
-    } else if (machine.state === STATES.CAUGHT) {
-      text = "気配を悟られた";
-    } else if (machine.state === STATES.ASLEEP) {
-      text = "おやすみなさい";
-    }
+  _drawGuardian25D(ctx, w, h, machine, stage) {
+    const img = this.guardianImages[stage.spriteBase];
+    if (!img) return;
+    const proximity = machine.guardianProximity;
+    const alpha = Math.min(1, 0.08 + proximity * 0.92);
+    const scale = 0.22 + proximity * 0.32;
+    const width = w * scale;
+    const height = width * (img.naturalHeight / img.naturalWidth || 1);
+    const centerX = w * 0.5 + Math.sin(this.time * 0.9) * 8;
+    const centerY = h * 0.46 + Math.sin(this.time * 1.3) * 4;
+    const x = centerX - width / 2;
+    const y = centerY - height / 2;
+    const slices = this._getGuardianSlices(img);
 
-    if (!text) return;
-
-    ctx.save();
+    // 背景の廊下線と同化しすぎないよう、番人の背後に漆黒マスクを敷く
     ctx.globalCompositeOperation = "source-over";
-    ctx.globalAlpha = 0.6 * globalDim;
-    ctx.fillStyle = COLOR_RED;
-    ctx.font = "12px monospace";
+    ctx.fillStyle = COLOR_BLACK;
+    ctx.globalAlpha = Math.min(0.88, alpha * 0.95);
+    ctx.fillRect(x - width * 0.44, y - height * 0.5, width * 0.88, height);
+    ctx.globalAlpha = 1;
+
+    // パーツ分割の2.5Dアニメーション描画
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    const headTilt = Math.sin(this.time * 1.1) * 0.06;
+    const sway = Math.sin(this.time * 0.7) * 3;
+    const tremble = Math.sin(this.time * 9) * 0.8;
+    const hairWave = Math.sin(this.time * 2.1) * 1.2;
+    if (slices && slices.length === 4) {
+      const sliceH = height / 4;
+      // 頭（傾き）
+      ctx.save();
+      ctx.translate(centerX, y + sliceH * 0.5);
+      ctx.rotate(headTilt);
+      ctx.drawImage(slices[0], -width / 2, -sliceH / 2, width, sliceH);
+      ctx.restore();
+      // 体（揺れ）
+      ctx.save();
+      ctx.translate(sway, 0);
+      ctx.drawImage(slices[1], x, y + sliceH, width, sliceH);
+      ctx.restore();
+      // 手（指の震え）
+      ctx.save();
+      ctx.translate(tremble, 0);
+      ctx.drawImage(slices[2], x, y + sliceH * 2, width, sliceH);
+      ctx.restore();
+      // 髪（揺らぎ）
+      ctx.save();
+      ctx.translate(hairWave, 0);
+      ctx.drawImage(slices[3], x, y + sliceH * 3, width, sliceH);
+      ctx.restore();
+    } else {
+      ctx.drawImage(img, x, y, width, height);
+    }
+    ctx.restore();
+  }
+
+  _drawRipples(ctx, w, h, machine) {
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    ctx.strokeStyle = COLOR_RED;
+    for (const ripple of machine.ripples) {
+      ctx.globalAlpha = Math.max(0, 0.5 - ripple.radius / ripple.maxRadius);
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(w * 0.5, h * 0.68, ripple.radius, ripple.angle, ripple.angle + ripple.len);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  _drawStatusText(ctx, w, h, machine, stage) {
+    const text = this._getStatusText(machine, stage);
+    if (!text) return;
+    ctx.save();
+    ctx.fillStyle = "#c93a3a";
+    ctx.font = "12px sans-serif";
     ctx.textAlign = "center";
-    ctx.fillText(text, w * 0.5, h - 40);
+    ctx.globalAlpha = 0.88;
+    ctx.fillText(text, w * 0.5, h - 12);
+    ctx.restore();
+  }
+
+  _getStatusText(machine, stage) {
+    if (machine.state === STATES.CLEAR) return "表クリア：廊下の果てに着いた。";
+    if (machine.state === STATES.ASLEEP) return "裏クリア：眠りに落ちた。";
+    if (machine.state === STATES.CAUGHT) return "見つかった。";
+    if (machine.state === STATES.APPROACH) return "何かが近づいている。";
+    if (machine.state === STATES.PASSING) return "息を潜めてやり過ごす。";
+    if (machine.state === STATES.HIDE) return "壁際に潜む。";
+    return "";
+  }
+
+  _drawMissingAssetNotice(ctx, w, h, stage) {
+    const record = this.assetStatus[stage.spriteBase];
+    if (!record || record.status !== "missing") return;
+    ctx.save();
+    ctx.fillStyle = "#c93a3a";
+    ctx.font = "9px sans-serif";
+    ctx.textAlign = "left";
+    ctx.globalAlpha = 0.72;
+    ctx.fillText(`画像未配置: ${record.basePath}.png(.jpg)`, 8, h - 8);
     ctx.restore();
   }
 }

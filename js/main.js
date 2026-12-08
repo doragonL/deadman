@@ -1,116 +1,105 @@
 import { STAGES } from "./data/stages.js";
 import { loadProgress, saveStageResult } from "./storage.js";
 import { InputController } from "./input.js";
-import { AudioEngine } from "./audio.js";
-import { GameStateMachine, STATES } from "./stateMachine.js";
+import { StateMachine, STATES } from "./stateMachine.js";
 import { Renderer } from "./renderer.js";
+import { AudioEngine } from "./audio.js";
 
-const appEl = document.getElementById("app");
 const canvas = document.getElementById("game-canvas");
-const menuOverlay = document.getElementById("menu-overlay");
 const stageListEl = document.getElementById("stage-list");
-const hudEl = document.getElementById("hud");
-const hudStageEl = document.getElementById("hud-stage");
-const hudStepsEl = document.getElementById("hud-steps");
-const clearOverlay = document.getElementById("clear-overlay");
-const clearTitleEl = document.getElementById("clear-title");
-const clearDescEl = document.getElementById("clear-desc");
-const btnBack = document.getElementById("btn-back");
-const btnClearMenu = document.getElementById("btn-clear-menu");
+const statusTextEl = document.getElementById("status-text");
+const backButton = document.getElementById("back-button");
+const hintEl = document.getElementById("hint");
 
-const renderer = new Renderer(canvas);
-const input = new InputController(appEl);
 const audio = new AudioEngine();
-input.onFirstInteract = () => audio.unlock();
+const renderer = new Renderer(canvas);
+const input = new InputController(canvas);
+input.attach();
 
-let currentStage = null;
+let progress = loadProgress();
 let currentStageIndex = 0;
 let machine = null;
+let isRunning = false;
+let globalDim = 1;
 let lastTime = performance.now();
 
-function renderMenu() {
-  const progress = loadProgress();
+function renderStageList() {
   stageListEl.innerHTML = "";
-
   STAGES.forEach((stage, index) => {
-    const unlocked = index <= progress.unlockedIndex;
-    const rec = progress.stages[stage.id] || { clear: false, asleep: false };
-
-    const li = document.createElement("li");
-    li.className = unlocked ? "stage-item" : "stage-item locked";
-    li.innerHTML = `
-      <div>
-        <div class="stage-name">${stage.title}</div>
-        <div class="stage-sub">${unlocked ? stage.subtitle : "前の場所を終えると開く"}</div>
-      </div>
-      <div class="stage-badges">
-        <span class="badge ${rec.clear ? "done" : ""}">踏破</span>
-        <span class="badge ${rec.asleep ? "done" : ""}">入眠</span>
-      </div>
-    `;
-
-    if (unlocked) {
-      li.addEventListener("click", () => startStage(stage, index));
-    }
-    stageListEl.appendChild(li);
+    const unlocked = stage.implemented && index <= progress.unlockedIndex;
+    const button = document.createElement("button");
+    button.className = "stage-item" + (unlocked ? "" : " locked");
+    button.innerHTML = `<span>${stage.title}</span><span class="badge">${unlocked ? stage.subtitle : stage.implemented ? "準備中" : "次フェーズ"}</span>`;
+    button.addEventListener("click", () => {
+      if (!unlocked) return;
+      startStage(index);
+    });
+    stageListEl.appendChild(button);
   });
 }
 
-function startStage(stage, index) {
-  currentStage = stage;
-  currentStageIndex = index;
-  renderer.preloadStage(stage);
-  input.reset();
-
-  machine = new GameStateMachine(stage, audio, {
-    onClear: () => {
-      saveStageResult(stage.id, index, "clear");
-      clearTitleEl.textContent = "夜が明けた";
-      clearDescEl.textContent = `${stage.title}を抜け出した。`;
-      clearOverlay.classList.remove("hidden");
-    },
-    onAsleep: () => {
-      // 寝落ち時は画面を起こさず、裏クリアのみ静かに保存して完全漆黒へ落とす
-      saveStageResult(stage.id, index, "asleep");
-      hudEl.classList.add("hidden");
-    }
-  });
-
-  menuOverlay.classList.add("hidden");
-  clearOverlay.classList.add("hidden");
-  hudEl.classList.remove("hidden");
-  hudStageEl.textContent = stage.title;
-  hudStepsEl.textContent = `0 / ${stage.goalSteps}`;
-}
-
-function backToMenu() {
+function showTitle() {
+  isRunning = false;
   machine = null;
-  currentStage = null;
-  input.reset();
-  hudEl.classList.add("hidden");
-  clearOverlay.classList.add("hidden");
-  renderMenu();
-  menuOverlay.classList.remove("hidden");
+  renderStageList();
+  statusTextEl.textContent = "寝息が聞こえる。歩くほど、見つかる。";
+  if (hintEl) hintEl.style.display = "block";
 }
 
-btnBack.addEventListener("click", backToMenu);
-btnClearMenu.addEventListener("click", backToMenu);
+async function startStage(index) {
+  currentStageIndex = index;
+  const stage = STAGES[index];
+  machine = new StateMachine(stage);
+  machine.onStateChange = (state) => {
+    audio.onStateChange(state, stage);
+    if (state === STATES.CLEAR) {
+      progress = saveStageResult(stage.id, { clear: "front" });
+      renderStageList();
+    }
+    if (state === STATES.CAUGHT) {
+      statusTextEl.textContent = "見つかった。";
+    }
+  };
+  machine.onStep = () => audio.onStep();
+  machine.onRipple = (intensity) => audio.onRipple(intensity);
+  machine.onAsleep = () => {
+    progress = saveStageResult(stage.id, { clear: "back" });
+    renderStageList();
+    statusTextEl.textContent = "裏クリア：眠りに落ちた。";
+  };
+  machine.onCaught = () => {
+    statusTextEl.textContent = "見つかった。";
+  };
+  machine.onClear = () => {
+    statusTextEl.textContent = "表クリア：廊下の果てに着いた。";
+  };
+  await renderer.loadGuardianImages(stage);
+  isRunning = true;
+  if (hintEl) hintEl.style.display = "none";
+}
+
+backButton.addEventListener("click", () => showTitle());
+input.onHoldStart = () => {
+  audio.unlock();
+};
+input.onHoldEnd = () => {};
+renderStageList();
 
 function loop(now) {
   const dt = Math.min(0.05, (now - lastTime) / 1000);
   lastTime = now;
-
-  if (machine) {
-    input.update(dt);
-    machine.update(dt, input);
-    renderer.draw(dt, machine, input);
-    if (machine.state !== STATES.ASLEEP) {
-      hudStepsEl.textContent = `${machine.steps} / ${currentStage.goalSteps}`;
+  if (isRunning && machine) {
+    machine.update(dt, input.isHolding);
+    if (machine.state === STATES.HIDE) {
+      globalDim = Math.max(0, globalDim - dt * 0.008);
+    } else {
+      globalDim = Math.min(1, globalDim + dt * 0.02);
     }
+    renderer.draw(machine, STAGES[currentStageIndex], globalDim);
+  } else {
+    const dummyMachine = new StateMachine(STAGES[currentStageIndex]);
+    renderer.draw(dummyMachine, STAGES[currentStageIndex], 1);
   }
-
   requestAnimationFrame(loop);
 }
-
-renderMenu();
 requestAnimationFrame(loop);
