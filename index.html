@@ -2,29 +2,66 @@
 <html lang="ja">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="theme-color" content="#000000" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="DEADMAN" />
   <link rel="manifest" href="./manifest.json" />
-  <title>DEADMAN</title>
   <link rel="stylesheet" href="./css/style.css" />
+  <title>DEADMAN</title>
 </head>
 <body>
   <div id="app">
-    <header>
-      <h1>DEADMAN</h1>
-      <p>長押しで前進 ／ 離して壁際に潜む</p>
-    </header>
-    <canvas id="game-canvas"></canvas>
-    <div id="stage-list"></div>
-    <div id="hud">
-      <span id="status-text">寝息が聞こえる。歩くほど、見つかる。</span>
-      <button id="back-button" class="hud-btn">タイトルへ</button>
+    <canvas id="game-canvas" aria-label="DEADMAN"></canvas>
+
+    <!-- タイトル・ステージ選択（最小限の1-bit UI） -->
+    <section id="title-screen" class="overlay visible">
+      <div class="title-block">
+        <h1 class="logo">DEADMAN</h1>
+        <p class="subtitle">STAGE 01 — 夜の学校</p>
+        <div id="stage-status" class="status-line"></div>
+        <button id="btn-start" class="btn-primary" type="button">入る</button>
+        <button id="btn-catalog" class="btn-sub" type="button">全39記録</button>
+      </div>
+      <p class="hint">長押しで進む / 離して窓下に潜伏 / 角でのみ方向を選ぶ</p>
+    </section>
+
+    <!-- 全39ステージ記録一覧（データ駆動確認用） -->
+    <section id="catalog-screen" class="overlay">
+      <div class="catalog-header">
+        <span>記録一覧（全39空間）</span>
+        <button id="btn-catalog-close" class="btn-sub" type="button">戻る</button>
+      </div>
+      <div id="catalog-list" class="catalog-list"></div>
+    </section>
+
+    <!-- 表クリア（脱出） -->
+    <section id="clear-screen" class="overlay">
+      <div class="ending-block">
+        <p class="ending-tag">ESCAPED</p>
+        <p id="clear-detail" class="ending-text"></p>
+        <button id="btn-clear-return" class="btn-primary" type="button">戻る</button>
+      </div>
+    </section>
+
+    <!-- 裏クリア（TRUE END: DEADMAN） -->
+    <section id="deadman-screen" class="overlay">
+      <div class="ending-block">
+        <p class="ending-tag">TRUE END : DEADMAN</p>
+        <p id="deadman-detail" class="ending-text"></p>
+        <button id="btn-deadman-return" class="btn-primary" type="button">目を覚ます</button>
+      </div>
+    </section>
+
+    <!-- 角（交差点・曲がり角）到達時のみ表示される方向選択 -->
+    <div id="turn-ui" class="turn-ui hidden" aria-hidden="true">
+      <button id="turn-left" class="turn-btn" data-dir="left" type="button">←</button>
+      <button id="turn-straight" class="turn-btn" data-dir="straight" type="button">↑</button>
+      <button id="turn-right" class="turn-btn" data-dir="right" type="button">→</button>
     </div>
-    <div id="hint">息を潜めたまま眠りにつけば、別の終わりへ至る。</div>
   </div>
+
   <script type="module" src="./js/main.js"></script>
 </body>
 </html>

@@ -1,57 +1,71 @@
-const STORAGE_KEY = "deadman_save_v1";
+const STORAGE_KEY = 'deadman_save_v1';
 
-function createDefaultData() {
+function defaultData() {
   return {
-    unlockedIndex: 0,
-    stages: {}
+    unlockedStages: ['stage01'],
+    normalCleared: [],
+    deadmanCleared: [],
+    sleepRecord: null, // { timestamp, timeText, stageId, depth, sleepy, wasHiding }
   };
 }
 
-export function loadProgress() {
+export function loadSave() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return createDefaultData();
+    if (!raw) return defaultData();
     const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object") return createDefaultData();
-    return {
-      unlockedIndex: Number.isFinite(parsed.unlockedIndex) ? parsed.unlockedIndex : 0,
-      stages: parsed.stages && typeof parsed.stages === "object" ? parsed.stages : {}
-    };
+    return { ...defaultData(), ...parsed };
   } catch {
-    return createDefaultData();
+    return defaultData();
   }
 }
 
-export function saveProgress(data) {
+export function writeSave(data) {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
   } catch {
-    // 書き込みに失敗してもゲームは止めない
+    // プライベートモード等で保存不可の場合は黙殺
   }
 }
 
-export function saveStageResult(stageId, result) {
-  const data = loadProgress();
-  const previous = data.stages[stageId] ?? {};
-  data.stages[stageId] = {
-    ...previous,
-    ...result,
-    completedAt: Date.now()
-  };
-  if (result.clear === "front") {
-    const index = STAGES_INDEX[stageId];
-    if (Number.isFinite(index)) {
-      data.unlockedIndex = Math.max(data.unlockedIndex, Math.min(index + 1, 4));
-    }
+export function markNormalClear(stageId) {
+  const data = loadSave();
+  if (!data.normalCleared.includes(stageId)) {
+    data.normalCleared.push(stageId);
   }
-  saveProgress(data);
+  writeSave(data);
   return data;
 }
 
-const STAGES_INDEX = {
-  school_night: 0,
-  konbini_night: 1,
-  shrine_night: 2,
-  backrooms_silent: 3,
-  bedroom_late_night: 4
-};
+export function markDeadmanClear(stageId) {
+  const data = loadSave();
+  if (!data.deadmanCleared.includes(stageId)) {
+    data.deadmanCleared.push(stageId);
+  }
+  data.sleepRecord = null;
+  writeSave(data);
+  return data;
+}
+
+export function saveSleepSnapshot({ stageId, depth, sleepy, wasHiding }) {
+  const now = new Date();
+  const hh = String(now.getHours()).padStart(2, '0');
+  const mm = String(now.getMinutes()).padStart(2, '0');
+  const data = loadSave();
+  data.sleepRecord = {
+    timestamp: now.getTime(),
+    hour: now.getHours(),
+    timeText: `${hh}:${mm}`,
+    stageId,
+    depth,
+    sleepy,
+    wasHiding,
+  };
+  writeSave(data);
+}
+
+export function clearSleepSnapshot() {
+  const data = loadSave();
+  data.sleepRecord = null;
+  writeSave(data);
+}

@@ -1,117 +1,210 @@
 :root {
-  --bg: #000000;
+  --black: #000000;
   --red: #A00D0D;
 }
 
 * {
   box-sizing: border-box;
-  margin: 0;
-  padding: 0;
   -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
 }
 
 html,
 body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
   height: 100%;
-}
-
-body {
-  background: var(--bg);
-  color: var(--red);
-  font-family: "Hiragino Kaku Gothic ProN", "Noto Sans JP", system-ui, sans-serif;
   overflow: hidden;
+  background-color: var(--black);
+  color: var(--red);
+  font-family: "Courier New", monospace;
 }
 
 #app {
-  position: fixed;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
+  position: relative;
+  width: 100%;
+  height: 100%;
+  background-color: var(--black);
 }
 
 #game-canvas {
-  flex: 1;
-  width: 100%;
   display: block;
-  touch-action: none;
-  cursor: pointer;
+  width: 100%;
+  height: 100%;
+  background-color: var(--black);
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
 }
 
-header {
-  padding: 16px 20px 8px;
-  text-align: center;
+.overlay {
+  position: absolute;
+  inset: 0;
+  background-color: var(--black);
+  color: var(--red);
+  display: none;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  padding: 24px;
+  z-index: 20;
 }
 
-header h1 {
-  font-size: 30px;
-  letter-spacing: 0.44em;
-  font-weight: 400;
+.overlay.visible {
+  display: flex;
 }
 
-header p {
-  margin-top: 6px;
-  font-size: 12px;
-  color: #c93a3a;
-  opacity: 0.88;
-}
-
-#stage-list {
-  padding: 6px 22px;
+.title-block,
+.ending-block {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  align-items: center;
+  gap: 18px;
+  text-align: center;
+  max-width: 320px;
 }
 
-.stage-item {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  padding: 9px 10px;
-  border: 1px solid #5a0909;
-  background: transparent;
+.logo {
+  margin: 0;
+  font-size: 32px;
+  letter-spacing: 0.35em;
+  font-weight: normal;
   color: var(--red);
+}
+
+.subtitle {
+  margin: 0;
+  font-size: 13px;
+  letter-spacing: 0.2em;
+  color: var(--red);
+}
+
+.status-line {
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  min-height: 16px;
+}
+
+.hint {
+  position: absolute;
+  bottom: max(24px, env(safe-area-inset-bottom));
+  margin: 0;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-align: center;
+  color: var(--red);
+}
+
+.btn-primary,
+.btn-sub {
+  background-color: var(--black);
+  color: var(--red);
+  border: 1px solid var(--red);
+  font-family: inherit;
   cursor: pointer;
-  text-align: left;
+}
+
+.btn-primary {
+  padding: 12px 36px;
   font-size: 14px;
-  opacity: 0.88;
+  letter-spacing: 0.25em;
 }
 
-.stage-item.locked {
-  opacity: 0.26;
-  cursor: not-allowed;
+.btn-sub {
+  padding: 8px 18px;
+  font-size: 11px;
+  letter-spacing: 0.15em;
 }
 
-.stage-item .badge {
-  font-size: 10px;
-  color: #c93a3a;
+.ending-tag {
+  margin: 0;
+  font-size: 18px;
+  letter-spacing: 0.28em;
 }
 
-#hud {
+.ending-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.9;
+  letter-spacing: 0.1em;
+  white-space: pre-line;
+}
+
+/* 角に着いたときだけ表示される方向選択 */
+.turn-ui {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: max(42px, env(safe-area-inset-bottom));
+  display: flex;
+  justify-content: center;
+  gap: 28px;
+  z-index: 15;
+  pointer-events: none;
+}
+
+.turn-ui.hidden {
+  display: none;
+}
+
+.turn-btn {
+  pointer-events: auto;
+  width: 64px;
+  height: 64px;
+  background-color: var(--black);
+  color: var(--red);
+  border: 1px solid var(--red);
+  font-family: inherit;
+  font-size: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.turn-btn.unavailable {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* 39ステージ記録一覧 */
+#catalog-screen {
+  justify-content: flex-start;
+  align-items: stretch;
+  padding-top: max(24px, env(safe-area-inset-top));
+}
+
+.catalog-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 10px 22px 14px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--red);
+  font-size: 13px;
+  letter-spacing: 0.15em;
+}
+
+.catalog-list {
+  flex: 1;
+  overflow-y: auto;
+  touch-action: pan-y;
+  padding: 12px 0 32px;
+}
+
+.catalog-category {
+  margin: 18px 0 8px;
   font-size: 12px;
+  letter-spacing: 0.15em;
+  border-bottom: 1px dashed var(--red);
+  padding-bottom: 4px;
 }
 
-#hud button {
-  background: transparent;
-  border: 1px solid #5a0909;
-  color: var(--red);
-  padding: 8px 12px;
-  cursor: pointer;
-  font-size: 12px;
-}
-
-.hud-btn {
-  opacity: 0.5;
-}
-
-#hud .dim {
-  opacity: 0.65;
-}
-
-#status-text {
-  color: #c93a3a;
-  text-align: center;
+.catalog-item {
+  display: flex;
+  justify-content: space-between;
+  padding: 6px 0;
+  font-size: 11px;
+  letter-spacing: 0.08em;
 }
