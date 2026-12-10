@@ -82,7 +82,178 @@ export class Renderer {
     this.ripples = this.ripples.filter((rp) => rp.r < rp.maxR);
   }
 
-  render({ map, guardian, director, spriteLoader, isHiding, atCorner, timeSec }) {
+  _calcCoverRect(srcW, srcH, dstW, dstH) {
+    const srcRatio = srcW / srcH;
+    const dstRatio = dstW / dstH;
+    let dw = dstW;
+    let dh = dstH;
+    let dx = 0;
+    let dy = 0;
+
+    if (srcRatio > dstRatio) {
+      dh = dstH;
+      dw = dstH * srcRatio;
+      dx = (dstW - dw) / 2;
+    } else {
+      dw = dstW;
+      dh = dstW / srcRatio;
+      dy = (dstH - dh) / 2;
+    }
+    return { dx, dy, dw, dh };
+  }
+
+  _drawCoverImage(ctx, img, w, h) {
+    if (!img || !img.naturalWidth || !img.naturalHeight) return false;
+    const { dx, dy, dw, dh } = this._calcCoverRect(
+      img.naturalWidth,
+      img.naturalHeight,
+      w,
+      h
+    );
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(img, Math.floor(dx), Math.floor(dy), Math.floor(dw), Math.floor(dh));
+    return true;
+  }
+
+  _drawStripFrameFull(ctx, stripLoader, frameIndex, w, h) {
+    if (!stripLoader || !stripLoader.loaded || !stripLoader.image) return false;
+    const fw = Math.floor(stripLoader.image.naturalWidth / stripLoader.frameCount);
+    const fh = stripLoader.image.naturalHeight;
+    if (fw <= 0 || fh <= 0) return false;
+    const { dx, dy, dw, dh } = this._calcCoverRect(fw, fh, w, h);
+    return stripLoader.drawFrame(ctx, frameIndex, dx, dy, dw, dh);
+  }
+
+  _calcStripFrameIndex(guardian, frameCount = 4) {
+    const dur = guardian.stateDuration > 0 ? guardian.stateDuration : 1;
+    const ratio = Math.max(0, Math.min(0.9999, guardian.stateTimer / dur));
+    return Math.floor(ratio * frameCount);
+  }
+
+  // 現在の状態に対応する背景画像を描画（未読み込み時は false を返してプログラム描画へフォールバック）
+  _drawBackgroundImage(ctx, w, h, map, guardian, stageAssets, isHiding, atCorner) {
+    if (!stageAssets) return false;
+
+    const isWindowEvent =
+      guardian.state === 'OVERHEAD_CRACK' ||
+      guardian.state === 'OVERHEAD_SHATTER' ||
+      guardian.state === 'OVERHEAD_PROBE' ||
+      guardian.state === 'MID_WINDOW_BREAK';
+
+    if (isWindowEvent) {
+      const winImg = stageAssets.getBackground('windowCrack');
+      if (winImg) return this._drawCoverImage(ctx, winImg, w, h);
+    }
+
+    if (isHiding) {
+      const endImg = stageAssets.getBackground('corridorEnd');
+      if (endImg) return this._drawCoverImage(ctx, endImg, w, h);
+      return false;
+    }
+
+    const facingExit =
+      typeof map.isFacingExitCorridor === 'function' && map.isFacingExitCorridor();
+
+    if (atCorner) {
+      if (facingExit) {
+        const exitImg = stageAssets.getBackground('exitDoor');
+        if (exitImg) return this._drawCoverImage(ctx, exitImg, w, h);
+      }
+      if (typeof map.getTurnOptions === 'function') {
+        const opts = map.getTurnOptions();
+        if (opts && !opts.left && !opts.straight && !opts.right) {
+          const endImg = stageAssets.getBackground('corridorEnd');
+          if (endImg) return this._drawCoverImage(ctx, endImg, w, h);
+        }
+      }
+      const cornerImg = stageAssets.getBackground('corridorCorner');
+      if (cornerImg) return this._drawCoverImage(ctx, cornerImg, w, h);
+      return false;
+    }
+
+    if (facingExit && (map.progress || 0) >= 50) {
+      const exitImg = stageAssets.getBackground('exitDoor');
+      if (exitImg) return this._drawCoverImage(ctx, exitImg, w, h);
+    }
+
+    // 直進中は corridor_long と corridor_mid を交互に使う
+    const parity = ((map.depth || 0) + Math.floor((map.progress || 0) / 50)) % 2;
+    const primaryKey = parity === 0 ? 'corridorLong' : 'corridorMid';
+    const fallbackKey = parity === 0 ? 'corridorMid' : 'corridorLong';
+    const bgImg =
+      stageAssets.getBackground(primaryKey) || stageAssets.getBackground(fallbackKey);
+
+    if (bgImg) {
+      return this._drawCoverImage(ctx, bgImg, w, h);
+    }
+
+    return false;
+  }
+
+  // 横4フレーム帯画像の描画（対象状態で読み込み済みなら true を返す）
+  _drawEventStrip(ctx, w, h, guardian, stageAssets, isHiding) {
+    if (!stageAssets) return false;
+
+    if (guardian.state === 'CROSSING_FAR' && !isHiding) {
+      const strip = stageAssets.getStrip('wallClimb');
+      if (strip) {
+        const idx = this._calcStripFrameIndex(guardian, strip.frameCount);
+        return this._drawStripFrameFull(ctx, strip, idx, w, h);
+      }
+    }
+
+    if (guardian.state === 'MID_WINDOW_BREAK' && !isHiding) {
+      const strip = stageAssets.getStrip('windowBreak');
+      if (strip) {
+        const idx = this._calcStripFrameIndex(guardian, strip.frameCount);
+        return this._drawStripFrameFull(ctx, strip, idx, w, h);
+      }
+    }
+
+    if (guardian.state === 'CAUGHT_APPROACH') {
+      const strip = stageAssets.getStrip('faceApproach');
+      if (strip) {
+        const idx = this._calcStripFrameIndex(guardian, strip.frameCount);
+        const drawn = this._drawStripFrameFull(ctx, strip, idx, w, h);
+        if (drawn) {
+          // 暗闇から輪郭がじわっと浮かぶ既存演出を維持
+          const dur = guardian.stateDuration > 0 ? guardian.stateDuration : 1;
+          const ratio = guardian.stateTimer / dur;
+          if (ratio < 0.35) {
+            ctx.fillStyle = this.ditherPatterns.dim3;
+            ctx.fillRect(0, 0, w, h);
+          } else if (ratio < 0.7) {
+            ctx.fillStyle = this.ditherPatterns.dim2;
+            ctx.fillRect(0, 0, w, h);
+          }
+          return true;
+        }
+      }
+    }
+
+    return false;
+  }
+
+  // 窓が割れる瞬間のガラス破片オーバーレイ
+  _drawGlassShardsOverlay(ctx, w, h, guardian, stageAssets) {
+    if (!stageAssets) return;
+    const isShattering =
+      guardian.state === 'OVERHEAD_SHATTER' ||
+      guardian.state === 'MID_WINDOW_BREAK' ||
+      (guardian.shards && guardian.shards.length > 0);
+    if (!isShattering) return;
+
+    const fxImg = stageAssets.getFx('glassShards');
+    if (!fxImg) return;
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'screen';
+    ctx.globalAlpha = 0.35;
+    this._drawCoverImage(ctx, fxImg, w, h);
+    ctx.restore();
+  }
+
+  render({ map, guardian, director, spriteLoader, stageAssets, isHiding, atCorner, timeSec }) {
     const ctx = this.ctx;
     const w = this.w;
     const h = this.h;
@@ -97,25 +268,45 @@ export class Renderer {
       return;
     }
 
-    // 1. 空間描画（角の正面窓 / 潜伏時の窓下壁 / 前進時の夜の廊下）
-    if (isHiding) {
-      this._drawHidingWall(ctx, w, h, guardian);
-    } else if (atCorner && map.hasFrontWindowAtCorner()) {
-      this._drawCornerFrontWindow(ctx, w, h, guardian);
-    } else {
-      this._drawCorridor(ctx, w, h, map, guardian, timeSec);
+    // 1. イベント帯画像（CROSSING_FAR / MID_WINDOW_BREAK / CAUGHT_APPROACH）
+    //    読み込み済みなら全面描画、未読み込み時は背景＋番人スプライトへフォールバック
+    const drewStrip = this._drawEventStrip(ctx, w, h, guardian, stageAssets, isHiding);
+
+    if (!drewStrip) {
+      // 1b. 背景画像描画（失敗時は従来のプログラム描画にフォールバック）
+      const drewBg = this._drawBackgroundImage(
+        ctx,
+        w,
+        h,
+        map,
+        guardian,
+        stageAssets,
+        isHiding,
+        atCorner
+      );
+
+      if (!drewBg) {
+        if (isHiding) {
+          this._drawHidingWall(ctx, w, h, guardian);
+        } else if (atCorner && map.hasFrontWindowAtCorner()) {
+          this._drawCornerFrontWindow(ctx, w, h, guardian);
+        } else {
+          this._drawCorridor(ctx, w, h, map, guardian, timeSec);
+        }
+      }
+
+      // 2. 番人のスプライト描画（画像スライド禁止・コマ撮り固定位置）
+      this._drawGuardian(ctx, w, h, guardian, spriteLoader, isHiding);
     }
 
-    // 2. 番人のスプライト描画（画像スライド禁止・コマ撮り固定位置）
-    this._drawGuardian(ctx, w, h, guardian, spriteLoader, isHiding);
-
-    // 3. ガラス破壊のヒビ・破片・粉
+    // 3. ガラス破壊のオーバーレイおよびヒビ・破片・粉
+    this._drawGlassShardsOverlay(ctx, w, h, guardian, stageAssets);
     this._drawGlassEffects(ctx, w, h, guardian);
 
     // 4. 途切れた円弧の波紋（サウンドリップル）
     this._drawRipples(ctx, w, h);
 
-    // 5. ディレクターAIの眠気連動ディザ減光（完全2色維持）
+    // 5. ディレクターAIの眠気連動ディザ減光（完全2色維持・背景画像の上にも適用）
     if (director.dimLevel > 0) {
       const key = `dim${director.dimLevel}`;
       ctx.fillStyle = this.ditherPatterns[key];

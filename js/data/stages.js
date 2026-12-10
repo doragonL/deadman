@@ -32,6 +32,33 @@ export const STAGE_CATALOG = [
         close: [6],
       },
     },
+    assets: {
+      backgrounds: {
+        corridorLong: './assets/backgrounds/stage01_corridor_long.jpg',
+        corridorMid: './assets/backgrounds/stage01_corridor_mid.jpg',
+        corridorCorner: './assets/backgrounds/stage01_corridor_corner.jpg',
+        corridorEnd: './assets/backgrounds/stage01_corridor_end.jpg',
+        exitDoor: './assets/backgrounds/stage01_exit_door.jpg',
+        windowCrack: './assets/backgrounds/stage01_window_crack.jpg',
+      },
+      strips: {
+        wallClimb: {
+          basePath: './assets/entities/stage01_wall_climb_strip',
+          frameCount: 4,
+        },
+        windowBreak: {
+          basePath: './assets/entities/stage01_window_break_strip',
+          frameCount: 4,
+        },
+        faceApproach: {
+          basePath: './assets/entities/stage01_face_approach_strip',
+          frameCount: 4,
+        },
+      },
+      fx: {
+        glassShards: './assets/fx/stage01_glass_shards.jpg',
+      },
+    },
     segmentLength: 100, // 1廊下あたりの距離
     walkSpeed: 28,      // 長押し時の前進速度（単位/秒）
   },

@@ -1,6 +1,7 @@
 import { STAGE_CATALOG, getStageById } from './data/stages.js';
 import { TaCorridorMap } from './core/mapGraph.js';
 import { SpriteSheetLoader } from './core/spriteLoader.js';
+import { StageAssetLoader } from './core/stageAssetLoader.js';
 import { Renderer } from './core/renderer.js';
 import { GuardianAI } from './ai/guardianAI.js';
 import { DirectorAI } from './ai/directorAI.js';
@@ -36,6 +37,7 @@ const spriteLoader = new SpriteSheetLoader(
   stageConfig.guardian.spriteBasePath,
   stageConfig.guardian.frameCount
 );
+const stageAssets = new StageAssetLoader(stageConfig.assets);
 const guardian = new GuardianAI(map, stageConfig);
 const director = new DirectorAI();
 
@@ -267,6 +269,7 @@ function loop(now) {
       guardian,
       director,
       spriteLoader,
+      stageAssets,
       isHiding,
       atCorner: appMode === 'CORNER',
       timeSec: now / 1000,
@@ -279,7 +282,7 @@ function loop(now) {
 // 初期化
 (async function init() {
   updateTitleStatus();
-  await spriteLoader.load();
+  await Promise.all([spriteLoader.load(), stageAssets.load()]);
   if (!checkDeadmanOrPenalty()) {
     setOverlay('TITLE');
   }
