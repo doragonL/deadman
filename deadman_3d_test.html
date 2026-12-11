@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>DEADMAN 3D Test</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html, body {
+    width:100%; height:100%; background:#000000; overflow:hidden;
+    touch-action:none; user-select:none; -webkit-user-select:none;
+    font-family:monospace;
+  }
+  #wrap {
+    position:fixed; inset:0; display:flex; align-items:center; justify-content:center;
+    background:#000000;
+  }
+  canvas {
+    width:min(100vw, calc(100vh * 9 / 16));
+    height:min(100vh, calc(100vw * 16 / 9));
+    image-rendering:pixelated;
+    image-rendering:crisp-edges;
+    background:#000000;
+  }
+  #hud {
+    position:fixed; top:12px; left:12px; color:#A00D0D;
+    font-size:14px; letter-spacing:2px; pointer-events:none;
+  }
+  #dimBtn {
+    position:fixed; top:12px; right:12px;
+    background:#000000; color:#A00D0D; border:1px solid #A00D0D;
+    padding:8px 14px; font-family:monospace; font-size:14px;
+  }
+  #hint {
+    position:fixed; bottom:18px; left:0; right:0; text-align:center;
+    color:#A00D0D; font-size:13px; letter-spacing:2px; pointer-events:none;
+  }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://esm.sh/three@0.160.0"
+  }
+}
+</script>
+</head>
+<body>
+<div id="wrap"></div>
+<div id="hud">DEADMAN 3D TEST</div>
+<button id="dimBtn">DIM: 0</button>
+<div id="hint">長押し：前進 ／ 離す：潜伏</div>
+
+<script type="module">
+import * as THREE from 'three';
+
+// ===== 低解像度レンダリング（PC-98風ドット感） =====
+const W = 240;
+const H = 426;
+
+const renderer = new THREE.WebGLRenderer({ antialias:false });
+renderer.setSize(W, H, false);
+renderer.setPixelRatio(1);
+document.getElementById('wrap').appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x000000);
+scene.fog = new THREE.Fog(0x000000, 4, 26);
+
+const camera = new THREE.PerspectiveCamera(72, W / H, 0.1, 80);
+camera.position.set(0, 1.6, 0);
+
+// ===== ライト（カメラ付近の弱い光＋奥の薄明かり） =====
+const camLight = new THREE.PointLight(0xffffff, 14, 18, 1.8);
+scene.add(camLight);
+
+const endLight = new THREE.PointLight(0xffffff, 8, 20, 1.6);
+endLight.position.set(0, 2.6, -68);
+scene.add(endLight);
+
+scene.add(new THREE.AmbientLight(0xffffff, 0.06));
+
+// ===== マテリアル（グレースケールで作り、シェーダーで2色化） =====
+const matWall  = new THREE.MeshStandardMaterial({ color:0x9a9a9a, roughness:1 });
+const matFloor = new THREE.MeshStandardMaterial({ color:0x555555, roughness:1 });
+const matCeil  = new THREE.MeshStandardMaterial({ color:0x666666, roughness:1 });
+const matDark  = new THREE.MeshStandardMaterial({ color:0x222222, roughness:1 });
+const matFrame = new THREE.MeshStandardMaterial({ color:0xcccccc, roughness:1 });
+const matGlass = new THREE.MeshStandardMaterial({ color:0x333333, roughness:0.4 });
+const matDoor  = new THREE.MeshStandardMaterial({ color:0x777777, roughness:1 });
+
+function box(w, h, d, mat, x, y, z) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+  m.position.set(x, y, z);
+  scene.add(m);
+  return m;
+}
+
+// ===== 廊下（長さ80、幅3.2、高さ3） =====
+const LEN = 80;
+box(3.2, 0.1, LEN, matFloor, 0, 0, -LEN / 2 + 4);        // 床
+box(3.2, 0.1, LEN, matCeil,  0, 3, -LEN / 2 + 4);        // 天井
+box(0.1, 3, LEN, matWall, -1.6, 1.5, -LEN / 2 + 4);      // 左壁（窓側）
+box(0.1, 3, LEN, matWall,  1.6, 1.5, -LEN / 2 + 4);      // 右壁（教室側）
+box(3.2, 3, 0.1, matWall, 0, 1.5, -72);                  // 突き当たり
+
+// 床のタイル目地（前進感を出す）
+for (let z = 2; z > -72; z -= 2) {
+  box(3.2, 0.02, 0.06, matDark, 0, 0.06, z);
+}
+
+// ===== 左：窓（一定間隔）＋外の校舎シルエット =====
+for (let z = -4; z > -72; z -= 6) {
+  // 窓ガラス
+  box(0.05, 1.5, 2.2, matGlass, -1.58, 1.9, z);
+  // 窓枠（上下左右＋中桟）
+  box(0.08, 0.1, 2.4, matFrame, -1.56, 2.68, z);
+  box(0.08, 0.1, 2.4, matFrame, -1.56, 1.12, z);
+  box(0.08, 1.66, 0.1, matFrame, -1.56, 1.9, z - 1.15);
+  box(0.08, 1.66, 0.1, matFrame, -1.56, 1.9, z + 1.15);
+  box(0.08, 1.5, 0.06, matFrame, -1.56, 1.9, z);
+  box(0.08, 0.06, 2.2, matFrame, -1.56, 1.9, z);
+  // 柱
+  box(0.35, 3, 0.35, matWall, -1.45, 1.5, z - 3);
+  box(0.35, 3, 0.35, matWall,  1.45, 1.5, z - 3);
+}
+
+// 外の校舎シルエット（窓の向こう）
+box(0.5, 10, 90, matDark, -9, 3, -36);
+for (let z = -6; z > -72; z -= 5) {
+  for (let y = 1.2; y < 6; y += 1.6) {
+    const lit = Math.random() < 0.18;
+    const m = new THREE.MeshStandardMaterial({
+      color: lit ? 0xbbbbbb : 0x111111, roughness:1
+    });
+    box(0.1, 0.9, 1.2, m, -8.7, y, z);
+  }
+}
+
+// ===== 右：教室扉（一定間隔） =====
+for (let z = -7; z > -72; z -= 6) {
+  box(0.06, 2.1, 1.0, matDoor, 1.58, 1.05, z);          // 扉本体
+  box(0.08, 0.5, 0.7, matGlass, 1.57, 1.65, z);         // 扉の小窓
+  box(0.1, 0.06, 0.18, matFrame, 1.55, 1.0, z + 0.35);  // ドアノブ
+  box(0.08, 0.35, 0.9, matFrame, 1.57, 2.35, z);        // 教室名プレート
+}
+
+// ===== 突き当たり：非常口ドア＋EXITサイン =====
+box(1.1, 2.2, 0.08, matDoor, 0, 1.1, -71.9);
+const exitMat = new THREE.MeshBasicMaterial({ color:0xffffff });
+const exitSign = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.28, 0.06), exitMat);
+exitSign.position.set(0, 2.55, -71.85);
+scene.add(exitSign);
+
+// ===== 奥に立つ「何か」（番人の仮シルエット） =====
+const figure = new THREE.Group();
+const fBody = new THREE.Mesh(
+  new THREE.CapsuleGeometry(0.28, 1.1, 4, 8),
+  new THREE.MeshStandardMaterial({ color:0x050505, roughness:1 })
+);
+fBody.position.y = 1.0;
+const fHead = new THREE.Mesh(
+  new THREE.SphereGeometry(0.24, 10, 8),
+  new THREE.MeshStandardMaterial({ color:0xdddddd, roughness:1 })
+);
+fHead.position.y = 1.95;
+figure.add(fBody, fHead);
+figure.position.set(0.4, 0, -34);
+scene.add(figure);
+
+// ===== 1-bit 2色ベイヤーディザ・ポストプロセス =====
+const rt = new THREE.WebGLRenderTarget(W, H, {
+  minFilter: THREE.NearestFilter,
+  magFilter: THREE.NearestFilter
+});
+
+const postScene = new THREE.Scene();
+const postCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+
+const postMat = new THREE.ShaderMaterial({
+  uniforms: {
+    tDiffuse: { value: rt.texture },
+    uResolution: { value: new THREE.Vector2(W, H) },
+    uDimLevel: { value: 0 } // ディレクターAI減光 0〜3
+  },
+  vertexShader: `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = vec4(position.xy, 0.0, 1.0);
+    }
+  `,
+  fragmentShader: `
+    uniform sampler2D tDiffuse;
+    uniform vec2 uResolution;
+    uniform float uDimLevel;
+    varying vec2 vUv;
+
+    float bayer4(vec2 p) {
+      int x = int(mod(p.x, 4.0));
+      int y = int(mod(p.y, 4.0));
+      int idx = y * 4 + x;
+      float m[16];
+      m[0]=0.0;  m[1]=8.0;  m[2]=2.0;  m[3]=10.0;
+      m[4]=12.0; m[5]=4.0;  m[6]=14.0; m[7]=6.0;
+      m[8]=3.0;  m[9]=11.0; m[10]=1.0; m[11]=9.0;
+      m[12]=15.0;m[13]=7.0; m[14]=13.0;m[15]=5.0;
+      float v = 0.0;
+      for (int i = 0; i < 16; i++) {
+        if (i == idx) v = m[i];
+      }
+      return (v + 0.5) / 16.0;
+    }
+
+    void main() {
+      vec3 col = texture2D(tDiffuse, vUv).rgb;
+      float lum = dot(col, vec3(0.299, 0.587, 0.114));
+
+      // ディレクターAI減光：レベルが上がるほど閾値が上がり、赤ドットが間引かれる
+      float dim = uDimLevel * 0.16;
+      float threshold = bayer4(gl_FragCoord.xy);
+
+      vec3 black = vec3(0.0, 0.0, 0.0);                    // #000000
+      vec3 red   = vec3(160.0/255.0, 13.0/255.0, 13.0/255.0); // #A00D0D
+
+      vec3 outCol = (lum - dim > threshold * 0.85) ? red : black;
+      gl_FragColor = vec4(outCol, 1.0);
+    }
+  `
+});
+
+postScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), postMat));
+
+// ===== 操作：長押し前進／離して潜伏 =====
+let pressing = false;
+let pressTime = 0;
+let pos = 0;          // 進行距離
+let camY = 1.6;
+let pitch = 0;
+let dimLevel = 0;
+
+const dimBtn = document.getElementById('dimBtn');
+dimBtn.addEventListener('pointerdown', (e) => {
+  e.stopPropagation();
+  dimLevel = (dimLevel + 1) % 4;
+  dimBtn.textContent = 'DIM: ' + dimLevel;
+  postMat.uniforms.uDimLevel.value = dimLevel;
+});
+
+window.addEventListener('pointerdown', () => {
+  pressing = true;
+  pressTime = performance.now();
+});
+window.addEventListener('pointerup', () => { pressing = false; });
+window.addEventListener('pointercancel', () => { pressing = false; });
+
+// ===== メインループ =====
+const clock = new THREE.Clock();
+let bobPhase = 0;
+
+function animate() {
+  requestAnimationFrame(animate);
+  const dt = Math.min(clock.getDelta(), 0.05);
+  const t = clock.elapsedTime;
+
+  const heldLong = pressing && (performance.now() - pressTime > 160);
+  const hiding = !heldLong;
+
+  if (heldLong) {
+    pos = Math.min(pos + dt * 3.2, 70);
+    bobPhase += dt * 7;
+  }
+
+  // カメラ高さ・向き（潜伏時はしゃがんで窓を見上げる）
+  const targetY = hiding ? 0.85 : 1.6;
+  const targetPitch = hiding ? 0.38 : 0.0;
+  const targetYaw = hiding ? 0.45 : 0.0;
+  camY += (targetY - camY) * Math.min(1, dt * 5);
+  pitch += (targetPitch - pitch) * Math.min(1, dt * 5);
+
+  const bob = heldLong ? Math.sin(bobPhase) * 0.045 : 0;
+  camera.position.set(0, camY + bob, -pos);
+  camera.rotation.set(pitch, targetYaw * Math.min(1, dt * 60) * 0 + (hiding ? 0.45 : 0) * 0, 0);
+  camera.rotation.y += ((hiding ? 0.45 : 0) - camera.rotation.y) * Math.min(1, dt * 5);
+  camera.rotation.x = pitch;
+
+  // ライトはカメラに追従（わずかに揺れる）
+  camLight.position.set(
+    Math.sin(t * 1.3) * 0.08,
+    camY + 0.2 + Math.sin(t * 2.1) * 0.03,
+    -pos + 0.4
+  );
+
+  // EXITサイン明滅
+  exitMat.color.setScalar(Math.sin(t * 2.4) > -0.2 ? 1.0 : 0.15);
+
+  // 奥の人影がわずかに揺れる
+  figure.rotation.z = Math.sin(t * 0.7) * 0.04;
+  fHead.rotation.z = Math.PI + Math.sin(t * 0.9) * 0.15; // 逆さまの頭
+
+  // 1) 3Dシーンをオフスクリーンへ
+  renderer.setRenderTarget(rt);
+  renderer.render(scene, camera);
+  // 2) 2色ディザ変換して画面へ
+  renderer.setRenderTarget(null);
+  renderer.render(postScene, postCam);
+}
+animate();
+</script>
+</body>
+</html>
