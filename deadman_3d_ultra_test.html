@@ -1,0 +1,1074 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>DEADMAN 3D 1-bit ULTRA</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-user-select: none;
+      user-select: none;
+      -webkit-touch-callout: none;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: #000000;
+      color: #A00D0D;
+      font-family: "MS Gothic", "Courier New", monospace;
+      overflow: hidden;
+      touch-action: none;
+    }
+
+    #wrap {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #000000;
+    }
+
+    /* 9:16 縦画面固定 */
+    #frame {
+      position: relative;
+      height: 100vh;
+      height: 100dvh;
+      max-width: 100vw;
+      aspect-ratio: 9 / 16;
+      background: #000000;
+      border: 1px solid #A00D0D;
+      overflow: hidden;
+    }
+
+    @media (max-aspect-ratio: 9 / 16) {
+      #frame {
+        width: 100vw;
+        height: auto;
+      }
+    }
+
+    #gl-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+    }
+
+    #hud-top {
+      position: absolute;
+      top: 8px;
+      left: 8px;
+      right: 8px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 11px;
+      pointer-events: none;
+    }
+
+    .hud-tag {
+      background: #000000;
+      border: 1px solid #A00D0D;
+      padding: 2px 6px;
+    }
+
+    #hud-bottom {
+      position: absolute;
+      bottom: 10px;
+      left: 8px;
+      right: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    #hint {
+      font-size: 11px;
+      text-align: center;
+      background: #000000;
+      border: 1px solid #A00D0D;
+      padding: 4px 6px;
+      pointer-events: none;
+    }
+
+    #btn-row {
+      display: flex;
+      gap: 5px;
+    }
+
+    .btn {
+      flex: 1;
+      background: #000000;
+      color: #A00D0D;
+      border: 1px solid #A00D0D;
+      padding: 8px 2px;
+      font-family: inherit;
+      font-size: 11px;
+      cursor: pointer;
+    }
+
+    .btn:active {
+      background: #A00D0D;
+      color: #000000;
+    }
+  </style>
+</head>
+<body>
+  <div id="wrap">
+    <div id="frame">
+      <canvas id="gl-canvas"></canvas>
+
+      <div id="hud-top">
+        <span id="state-text" class="hud-tag">HIDING</span>
+        <span id="info-text" class="hud-tag">480x854 / FLICKER</span>
+      </div>
+
+      <div id="hud-bottom">
+        <div id="hint">長押し：前進 ／ 離す：しゃがみ潜伏</div>
+        <div id="btn-row">
+          <button id="btn-light" class="btn">明滅: AUTO</button>
+          <button id="btn-edge" class="btn">輪郭線: ON</button>
+          <button id="btn-look" class="btn">窓を見る</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'https://unpkg.com/three@0.160.0/build/three.module.js';
+
+    // =========================================================
+    // 1. 超高精細1-bit設定（480x854 / 深度テクスチャ付き）
+    // =========================================================
+    const RENDER_W = 480;
+    const RENDER_H = 854;
+    const CAM_NEAR = 0.08;
+    const CAM_FAR = 28.0;
+
+    const canvas = document.getElementById('gl-canvas');
+    const stateText = document.getElementById('state-text');
+    const infoText = document.getElementById('info-text');
+    const btnLight = document.getElementById('btn-light');
+    const btnEdge = document.getElementById('btn-edge');
+    const btnLook = document.getElementById('btn-look');
+
+    const renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: false,
+      powerPreference: 'high-performance',
+    });
+    renderer.setPixelRatio(1);
+    renderer.setSize(RENDER_W, RENDER_H, false);
+
+    const depthTexture = new THREE.DepthTexture(RENDER_W, RENDER_H);
+    depthTexture.type = THREE.UnsignedIntType;
+    depthTexture.minFilter = THREE.NearestFilter;
+    depthTexture.magFilter = THREE.NearestFilter;
+
+    const renderTarget = new THREE.WebGLRenderTarget(RENDER_W, RENDER_H, {
+      minFilter: THREE.NearestFilter,
+      magFilter: THREE.NearestFilter,
+      depthBuffer: true,
+      depthTexture,
+    });
+
+    // =========================================================
+    // 2. プロシージャル・グレースケールテクスチャ生成（画像ファイル不要）
+    // =========================================================
+    function makeCanvasTex(w, h, drawFn, repeatX = 1, repeatY = 1) {
+      const c = document.createElement('canvas');
+      c.width = w;
+      c.height = h;
+      const g = c.getContext('2d');
+      drawFn(g, w, h);
+      const tex = new THREE.CanvasTexture(c);
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(repeatX, repeatY);
+      tex.minFilter = THREE.LinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      tex.generateMipmaps = false;
+      return tex;
+    }
+
+    // ① 校舎Pタイル床（目地・ワックスムラ・靴の引きずり傷）
+    const texFloor = makeCanvasTex(256, 256, (g, w, h) => {
+      g.fillStyle = '#5c5c5c';
+      g.fillRect(0, 0, w, h);
+      const step = 64;
+      for (let y = 0; y < h; y += step) {
+        for (let x = 0; x < w; x += step) {
+          const v = 78 + ((x * 7 + y * 13) % 24);
+          g.fillStyle = `rgb(${v},${v},${v})`;
+          g.fillRect(x + 1, y + 1, step - 2, step - 2);
+        }
+      }
+      // 細かい汚れ＆ワックスかすれ
+      for (let i = 0; i < 600; i++) {
+        const x = Math.random() * w;
+        const y = Math.random() * h;
+        const v = Math.random() > 0.5 ? 125 : 42;
+        g.fillStyle = `rgba(${v},${v},${v},0.22)`;
+        g.fillRect(x, y, 2 + Math.random() * 8, 1 + Math.random() * 3);
+      }
+      // 引きずり跡
+      g.strokeStyle = 'rgba(20,20,20,0.45)';
+      g.lineWidth = 1.5;
+      for (let i = 0; i < 10; i++) {
+        const x = Math.random() * w;
+        const y = Math.random() * h;
+        g.beginPath();
+        g.moveTo(x, y);
+        g.lineTo(x + (Math.random() - 0.5) * 18, y + 16 + Math.random() * 28);
+        g.stroke();
+      }
+      // タイル目地
+      g.strokeStyle = '#252525';
+      g.lineWidth = 2;
+      for (let p = 0; p <= w; p += step) {
+        g.beginPath(); g.moveTo(p, 0); g.lineTo(p, h); g.stroke();
+        g.beginPath(); g.moveTo(0, p); g.lineTo(w, p); g.stroke();
+      }
+    }, 3, 4);
+
+    // ② 古い漆喰壁（上下の疑似AO・雨漏りのシミ・ひび割れ）
+    const texWall = makeCanvasTex(256, 256, (g, w, h) => {
+      const grad = g.createLinearGradient(0, 0, 0, h);
+      grad.addColorStop(0.0, '#454545'); // 天井際の影
+      grad.addColorStop(0.18, '#858585');
+      grad.addColorStop(0.82, '#787878');
+      grad.addColorStop(1.0, '#3a3a3a'); // 床際の影
+      g.fillStyle = grad;
+      g.fillRect(0, 0, w, h);
+
+      // 湿気・雨漏りのシミ
+      for (let i = 0; i < 35; i++) {
+        const x = Math.random() * w;
+        const y = Math.random() * h;
+        const r = 10 + Math.random() * 34;
+        const rg = g.createRadialGradient(x, y, 1, x, y, r);
+        rg.addColorStop(0, 'rgba(30,30,30,0.28)');
+        rg.addColorStop(1, 'rgba(30,30,30,0)');
+        g.fillStyle = rg;
+        g.fillRect(x - r, y - r, r * 2, r * 2);
+      }
+
+      // 細かなひび割れ
+      g.strokeStyle = 'rgba(20,20,20,0.65)';
+      g.lineWidth = 1;
+      for (let c = 0; c < 4; c++) {
+        let cx = Math.random() * w;
+        let cy = Math.random() * h;
+        g.beginPath();
+        g.moveTo(cx, cy);
+        for (let s = 0; s < 12; s++) {
+          cx += (Math.random() - 0.5) * 14;
+          cy += 4 + Math.random() * 10;
+          g.lineTo(cx, cy);
+        }
+        g.stroke();
+      }
+
+      // 砂壁ノイズ
+      for (let i = 0; i < 1200; i++) {
+        const v = Math.random() > 0.5 ? 145 : 40;
+        g.fillStyle = `rgba(${v},${v},${v},0.16)`;
+        g.fillRect(Math.random() * w, Math.random() * h, 2, 2);
+      }
+    }, 2, 1);
+
+    // ③ 古い木板の腰壁（縦板目＋木目＋下部汚れ）
+    const texWood = makeCanvasTex(256, 256, (g, w, h) => {
+      g.fillStyle = '#5c5c5c';
+      g.fillRect(0, 0, w, h);
+      const plankW = 32;
+      for (let x = 0; x < w; x += plankW) {
+        const base = 70 + ((x * 5) % 22);
+        g.fillStyle = `rgb(${base},${base},${base})`;
+        g.fillRect(x + 1, 0, plankW - 2, h);
+
+        // 木目の縦線
+        for (let k = 0; k < 14; k++) {
+          const lx = x + 2 + Math.random() * (plankW - 4);
+          const v = base + (Math.random() > 0.5 ? 16 : -18);
+          g.fillStyle = `rgba(${v},${v},${v},0.35)`;
+          g.fillRect(lx, 0, 1.5, h);
+        }
+        // 板の境目
+        g.fillStyle = '#1e1e1e';
+        g.fillRect(x, 0, 2, h);
+      }
+      // 下部の汚れグラデーション
+      const dirt = g.createLinearGradient(0, h * 0.65, 0, h);
+      dirt.addColorStop(0, 'rgba(0,0,0,0)');
+      dirt.addColorStop(1, 'rgba(0,0,0,0.65)');
+      g.fillStyle = dirt;
+      g.fillRect(0, h * 0.65, w, h * 0.35);
+    }, 3, 1);
+
+    // ④ 天井パネル（吸音ボードの細かい穴と目地）
+    const texCeiling = makeCanvasTex(256, 256, (g, w, h) => {
+      g.fillStyle = '#4a4a4a';
+      g.fillRect(0, 0, w, h);
+      g.strokeStyle = '#242424';
+      g.lineWidth = 2;
+      for (let p = 0; p <= 256; p += 64) {
+        g.beginPath(); g.moveTo(p, 0); g.lineTo(p, 256); g.stroke();
+        g.beginPath(); g.moveTo(0, p); g.lineTo(256, p); g.stroke();
+      }
+      g.fillStyle = '#282828';
+      for (let i = 0; i < 900; i++) {
+        g.fillRect(Math.random() * w, Math.random() * h, 1.5, 1.5);
+      }
+    }, 2, 3);
+
+    // ⑤ 掲示板のプリント（文字の横線・見出し・折り目）
+    const texPaper = makeCanvasTex(128, 160, (g, w, h) => {
+      g.fillStyle = '#dcdcdc';
+      g.fillRect(0, 0, w, h);
+      // 端の汚れ
+      g.strokeStyle = '#777777';
+      g.lineWidth = 4;
+      g.strokeRect(2, 2, w - 4, h - 4);
+      // 見出しバー
+      g.fillStyle = '#2a2a2a';
+      g.fillRect(16, 16, w - 32, 10);
+      // 本文の行
+      for (let y = 38; y < h - 18; y += 11) {
+        const lineW = (y % 33 === 0) ? w * 0.45 : w - 30 - Math.random() * 14;
+        g.fillStyle = '#404040';
+        g.fillRect(14, y, lineW, 4);
+      }
+    });
+
+    // ⑥ 教室扉のすりガラス（汚れ＋微かな手垢の影）
+    const texFrostedGlass = makeCanvasTex(128, 256, (g, w, h) => {
+      g.fillStyle = '#222222';
+      g.fillRect(0, 0, w, h);
+      for (let i = 0; i < 400; i++) {
+        const v = 25 + Math.random() * 45;
+        g.fillStyle = `rgba(${v},${v},${v},0.3)`;
+        g.fillRect(Math.random() * w, Math.random() * h, 4, 4);
+      }
+      // ガラス内側のぼんやりしたシミ
+      const rg = g.createRadialGradient(w * 0.55, h * 0.42, 4, w * 0.55, h * 0.42, 46);
+      rg.addColorStop(0, 'rgba(95,95,95,0.45)');
+      rg.addColorStop(1, 'rgba(20,20,20,0)');
+      g.fillStyle = rg;
+      g.fillRect(0, 0, w, h);
+    });
+
+    // ⑦ 非常口サイン（走る人ピクトグラム＋EXIT）
+    const texExit = makeCanvasTex(256, 96, (g, w, h) => {
+      g.fillStyle = '#f2f2f2';
+      g.fillRect(0, 0, w, h);
+      g.strokeStyle = '#111111';
+      g.lineWidth = 6;
+      g.strokeRect(4, 4, w - 8, h - 8);
+      // 左側：走る人シルエット
+      g.fillStyle = '#111111';
+      g.beginPath(); g.arc(54, 26, 9, 0, Math.PI * 2); g.fill();
+      g.fillRect(46, 36, 16, 26);
+      g.beginPath();
+      g.moveTo(46, 42); g.lineTo(28, 52); g.lineTo(34, 58); g.lineTo(48, 50); g.fill();
+      g.beginPath();
+      g.moveTo(60, 42); g.lineTo(80, 46); g.lineTo(78, 53); g.lineTo(58, 50); g.fill();
+      g.beginPath();
+      g.moveTo(48, 60); g.lineTo(32, 82); g.lineTo(40, 84); g.lineTo(55, 64); g.fill();
+      g.beginPath();
+      g.moveTo(58, 60); g.lineTo(78, 76); g.lineTo(72, 82); g.lineTo(54, 65); g.fill();
+      // 右側：EXIT文字
+      g.font = 'bold 46px monospace';
+      g.textAlign = 'left';
+      g.textBaseline = 'middle';
+      g.fillText('EXIT', 102, 52);
+    });
+
+    // ⑧ 教室プレート（2-A / 2-B）
+    function makeClassPlateTex(label) {
+      return makeCanvasTex(128, 64, (g, w, h) => {
+        g.fillStyle = '#d8d8d8';
+        g.fillRect(0, 0, w, h);
+        g.strokeStyle = '#1a1a1a';
+        g.lineWidth = 4;
+        g.strokeRect(3, 3, w - 6, h - 6);
+        g.fillStyle = '#111111';
+        g.font = 'bold 34px monospace';
+        g.textAlign = 'center';
+        g.textBaseline = 'middle';
+        g.fillText(label, w / 2, h / 2 + 2);
+      });
+    }
+
+    // ⑨ 校内放送スピーカー網目
+    const texSpeaker = makeCanvasTex(128, 128, (g, w, h) => {
+      g.fillStyle = '#888888';
+      g.fillRect(0, 0, w, h);
+      g.fillStyle = '#222222';
+      for (let y = 12; y < h - 12; y += 8) {
+        g.fillRect(10, y, w - 20, 4);
+      }
+    });
+
+    // =========================================================
+    // 3. 3Dシーン構築（高密度校舎廊下＋小物＋浮遊ホコリ）
+    // =========================================================
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x000000);
+    scene.fog = new THREE.Fog(0x000000, 1.6, 19.5);
+
+    const camera = new THREE.PerspectiveCamera(60, RENDER_W / RENDER_H, CAM_NEAR, CAM_FAR);
+    camera.position.set(0, 1.55, 0);
+
+    // 照明：わずかな環境光＋手元の懐中電灯（SpotLight）＋明滅する蛍光灯（PointLight）
+    const ambient = new THREE.AmbientLight(0xffffff, 0.11);
+    scene.add(ambient);
+
+    const flashTarget = new THREE.Object3D();
+    flashTarget.position.set(0, 1.35, -6);
+    scene.add(flashTarget);
+
+    const flashLight = new THREE.SpotLight(0xffffff, 4.2, 18.0, Math.PI / 4.2, 0.65, 1.5);
+    flashLight.position.set(0.12, 1.35, 0.1);
+    flashLight.target = flashTarget;
+    scene.add(flashLight);
+
+    const nearFill = new THREE.PointLight(0xffffff, 0.9, 6.5, 2.0);
+    nearFill.position.set(0, 1.5, 0.2);
+    scene.add(nearFill);
+
+    // 明滅する天井蛍光灯ライト
+    const flickerLight = new THREE.PointLight(0xffffff, 2.2, 12.0, 1.8);
+    flickerLight.position.set(0, 2.7, -5.0);
+    scene.add(flickerLight);
+
+    const mat = {
+      floor:       new THREE.MeshLambertMaterial({ map: texFloor }),
+      ceiling:     new THREE.MeshLambertMaterial({ map: texCeiling }),
+      wall:        new THREE.MeshLambertMaterial({ map: texWall }),
+      wood:        new THREE.MeshLambertMaterial({ map: texWood }),
+      baseboard:   new THREE.MeshLambertMaterial({ color: 0x222222 }),
+      pillar:      new THREE.MeshLambertMaterial({ map: texWall, color: 0xb8b8b8 }),
+      frame:       new THREE.MeshLambertMaterial({ color: 0xc8c8c8 }),
+      door:        new THREE.MeshLambertMaterial({ map: texWood, color: 0x999999 }),
+      glassFrost:  new THREE.MeshLambertMaterial({ map: texFrostedGlass }),
+      lockerBody:  new THREE.MeshLambertMaterial({ color: 0x6a6a6a }),
+      lockerDark:  new THREE.MeshBasicMaterial({ color: 0x050505 }),
+      lockerSlot:  new THREE.MeshLambertMaterial({ color: 0x161616 }),
+      boardFrame:  new THREE.MeshLambertMaterial({ color: 0x989898 }),
+      boardBack:   new THREE.MeshLambertMaterial({ color: 0x3b3b3b }),
+      paper:       new THREE.MeshLambertMaterial({ map: texPaper }),
+      fixtureBase: new THREE.MeshLambertMaterial({ color: 0x5c5c5c }),
+      pipe:        new THREE.MeshLambertMaterial({ color: 0x808080 }),
+      speaker:     new THREE.MeshLambertMaterial({ map: texSpeaker }),
+      hydrant:     new THREE.MeshLambertMaterial({ color: 0x8a8a8a }),
+      bucket:      new THREE.MeshLambertMaterial({ color: 0x9c9c9c }),
+      outsideBldg: new THREE.MeshBasicMaterial({ color: 0x1b1b1b }),
+      outsideWin:  new THREE.MeshBasicMaterial({ color: 0x040404 }),
+      exitSign:    new THREE.MeshBasicMaterial({ map: texExit }),
+      tubeFlicker: new THREE.MeshBasicMaterial({ color: 0xffffff }),
+      tubeOff:     new THREE.MeshLambertMaterial({ color: 0x626262 }),
+    };
+
+    const SEG_LEN = 4.6;
+    const SEG_COUNT = 7;
+    const flickeringTubes = [];
+
+    function createCorridorSegment(zOffset, index) {
+      const group = new THREE.Group();
+      group.position.z = zOffset;
+
+      const W = 3.2;
+      const H = 3.0;
+      const halfW = W / 2;
+
+      // 床・天井
+      const floor = new THREE.Mesh(new THREE.PlaneGeometry(W, SEG_LEN), mat.floor);
+      floor.rotation.x = -Math.PI / 2;
+      group.add(floor);
+
+      const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(W, SEG_LEN), mat.ceiling);
+      ceiling.rotation.x = Math.PI / 2;
+      ceiling.position.y = H;
+      group.add(ceiling);
+
+      // 巾木
+      const bbL = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.14, SEG_LEN), mat.baseboard);
+      bbL.position.set(-halfW + 0.08, 0.07, 0);
+      group.add(bbL);
+
+      const bbR = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.14, SEG_LEN), mat.baseboard);
+      bbR.position.set(halfW - 0.08, 0.07, 0);
+      group.add(bbR);
+
+      // 天井の梁＋電線管パイプ2本＋火災報知器
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(W, 0.18, 0.24), mat.pillar);
+      beam.position.set(0, H - 0.09, -SEG_LEN / 2);
+      group.add(beam);
+
+      [-0.75, 0.82].forEach((px) => {
+        const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, SEG_LEN, 6), mat.pipe);
+        pipe.rotation.x = Math.PI / 2;
+        pipe.position.set(px, H - 0.04, 0);
+        group.add(pipe);
+      });
+
+      if (index % 2 === 1) {
+        const alarm = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.09, 0.05, 10), mat.frame);
+        alarm.position.set(0.45, H - 0.025, 0.6);
+        group.add(alarm);
+      }
+
+      // 蛍光灯器具
+      const fixture = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.05, 1.32), mat.fixtureBase);
+      fixture.position.set(0, H - 0.025, 0);
+      group.add(fixture);
+
+      const isFlickerSeg = (index % 2 === 0);
+      const tMat = isFlickerSeg ? mat.tubeFlicker : mat.tubeOff;
+      [-0.07, 0.07].forEach((tx) => {
+        const tube = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.04, 1.18), tMat);
+        tube.position.set(tx, H - 0.07, 0);
+        group.add(tube);
+        if (isFlickerSeg) flickeringTubes.push(tube);
+      });
+
+      // --- 左側：木板腰壁＋校舎窓 ---
+      const leftLower = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.02, SEG_LEN), mat.wood);
+      leftLower.position.set(-halfW, 0.51, 0);
+      group.add(leftLower);
+
+      const leftUpper = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.44, SEG_LEN), mat.wall);
+      leftUpper.position.set(-halfW, H - 0.22, 0);
+      group.add(leftUpper);
+
+      const leftPillar = new THREE.Mesh(new THREE.BoxGeometry(0.24, H, 0.26), mat.pillar);
+      leftPillar.position.set(-halfW + 0.05, H / 2, -SEG_LEN / 2);
+      group.add(leftPillar);
+
+      // 窓台・枠・欄間・桟
+      const sill = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.06, SEG_LEN - 0.26), mat.frame);
+      sill.position.set(-halfW + 0.04, 1.05, 0);
+      group.add(sill);
+
+      const topTrim = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.05, SEG_LEN - 0.26), mat.frame);
+      topTrim.position.set(-halfW + 0.02, 2.54, 0);
+      group.add(topTrim);
+
+      const transomBar = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.05, SEG_LEN - 0.26), mat.frame);
+      transomBar.position.set(-halfW, 2.15, 0);
+      group.add(transomBar);
+
+      const midBar = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.04, SEG_LEN - 0.26), mat.frame);
+      midBar.position.set(-halfW, 1.58, 0);
+      group.add(midBar);
+
+      [-1.08, 0.0, 1.08].forEach((mz, idx) => {
+        const mullionV = new THREE.Mesh(new THREE.BoxGeometry(0.07, 1.5, 0.05), mat.frame);
+        mullionV.position.set(-halfW, 1.8, mz);
+        group.add(mullionV);
+        if (idx === 1) {
+          const lock = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.09, 0.03), mat.baseboard);
+          lock.position.set(-halfW + 0.03, 1.54, mz + 0.04);
+          group.add(lock);
+        }
+      });
+
+      // 窓の外：向かいの校舎シルエット＋暗い窓
+      const outsideBldg = new THREE.Mesh(new THREE.BoxGeometry(0.2, 5.2, SEG_LEN), mat.outsideBldg);
+      outsideBldg.position.set(-halfW - 5.4, 1.8, 0);
+      group.add(outsideBldg);
+
+      [-1.25, 0.0, 1.25].forEach((wz) => {
+        const outWin = new THREE.Mesh(new THREE.BoxGeometry(0.22, 1.15, 0.82), mat.outsideWin);
+        outWin.position.set(-halfW - 5.35, 1.9, wz);
+        group.add(outWin);
+      });
+
+// --- 右側：壁＋小物密度アップ ---
+const rightWall = new THREE.Mesh(new THREE.BoxGeometry(0.14, H, SEG_LEN), mat.wall);
+rightWall.position.set(halfW, H / 2, 0);
+group.add(rightWall);
+
+const rightPillar = new THREE.Mesh(new THREE.BoxGeometry(0.24, H, 0.26), mat.pillar);
+rightPillar.position.set(halfW - 0.05, H / 2, -SEG_LEN / 2);
+group.add(rightPillar);
+
+if (index % 2 === 0) {
+// 教室引き戸＋すりガラス＋教室プレート＋掲示板＋校内スピーカー
+const doorZ = -0.8;
+const doorFrame = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.38, 1.5), mat.frame);
+doorFrame.position.set(halfW - 0.03, 1.19, doorZ);
+group.add(doorFrame);
+
+const doorPanel = new THREE.Mesh(new THREE.BoxGeometry(0.2, 2.02, 1.36), mat.door);
+doorPanel.position.set(halfW - 0.03, 1.03, doorZ);
+group.add(doorPanel);
+
+[-0.29, 0.29].forEach((gz) => {
+const dGlass = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.94, 0.38), mat.glassFrost);
+dGlass.position.set(halfW - 0.03, 1.46, doorZ + gz);
+group.add(dGlass);
+});
+
+const handle = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.16, 0.05), mat.frame);
+handle.position.set(halfW - 0.03, 1.02, doorZ + 0.56);
+group.add(handle);
+
+const doorTransom = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.24, 1.34), mat.glassFrost);
+doorTransom.position.set(halfW - 0.03, 2.22, doorZ);
+group.add(doorTransom);
+
+// 突き出し教室プレート（文字入り）
+const plateMat = new THREE.MeshLambertMaterial({
+map: makeClassPlateTex(index % 4 === 0? '2-A': '2-B'),
+});
+const signPlate = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.15, 0.03), plateMat);
+signPlate.position.set(halfW - 0.23, 2.4, doorZ + 0.78);
+group.add(signPlate);
+
+// 校内放送スピーカー（壁上部・斜め下向き）
+const speaker = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.24, 0.22), mat.speaker);
+speaker.position.set(halfW - 0.14, 2.58, 1.2);
+speaker.rotation.z = 0.25;
+group.add(speaker);
+
+// 掲示板（少し傾いたプリント・剥がれかけた紙）
+const boardZ = 1.08;
+const boardFrame = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.94, 1.38), mat.boardFrame);
+boardFrame.position.set(halfW - 0.08, 1.46, boardZ);
+group.add(boardFrame);
+
+const boardBack = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.84, 1.28), mat.boardBack);
+boardBack.position.set(halfW - 0.085, 1.46, boardZ);
+group.add(boardBack);
+
+const papers = [
+{ y: 1.60, z: -0.36, h: 0.36, w: 0.26, rotX: 0.04},
+{ y: 1.54, z: 0.04, h: 0.44, w: 0.32, rotX: -0.06},
+{ y: 1.30, z: -0.30, h: 0.24, w: 0.28, rotX: 0.09},
+{ y: 1.46, z: 0.42, h: 0.38, w: 0.25, rotX: -0.14},
+];
+papers.forEach((p) => {
+const sheet = new THREE.Mesh(new THREE.BoxGeometry(0.015, p.h, p.w), mat.paper);
+sheet.position.set(halfW - 0.138, p.y, boardZ + p.z);
+sheet.rotation.x = p.rotX;
+group.add(sheet);
+});
+} else {
+// 4連ロッカー（1つだけ不気味に半開き）＋消火栓＋バケツ＆モップ
+const lockerBaseZ = -0.45;
+const lockerCount = 4;
+const lockerW = 0.56;
+const lockerH = 1.60;
+const lockerD = 0.42;
+
+const lockerUnit = new THREE.Mesh(
+new THREE.BoxGeometry(lockerD, lockerH, lockerW * lockerCount),
+mat.lockerBody
+);
+lockerUnit.position.set(halfW - lockerD / 2 - 0.06, lockerH / 2, lockerBaseZ);
+group.add(lockerUnit);
+
+for (let l = 0; l < lockerCount; l++) {
+const lz = lockerBaseZ - ((lockerCount - 1) * lockerW) / 2 + l * lockerW;
+
+if (l === 2) {
+// 3番目のロッカーだけ半開き（内部は漆黒）
+const darkVoid = new THREE.Mesh(
+new THREE.BoxGeometry(0.03, lockerH - 0.08, lockerW - 0.06),
+mat.lockerDark
+);
+darkVoid.position.set(halfW - lockerD - 0.055, lockerH / 2, lz);
+group.add(darkVoid);
+
+const ajarPivot = new THREE.Group();
+ajarPivot.position.set(halfW - lockerD - 0.06, lockerH / 2, lz - lockerW / 2 + 0.02);
+ajarPivot.rotation.y = -0.48; // 廊下側へわずかに開いている
+
+const ajarDoor = new THREE.Mesh(
+new THREE.BoxGeometry(0.03, lockerH - 0.06, lockerW - 0.04),
+mat.lockerBody
+);
+ajarDoor.position.set(0, 0, (lockerW - 0.04) / 2);
+ajarPivot.add(ajarDoor);
+group.add(ajarPivot);
+} else {
+const seam = new THREE.Mesh(new THREE.BoxGeometry(0.02, lockerH - 0.04, 0.025), mat.lockerSlot);
+seam.position.set(halfW - lockerD - 0.065, lockerH / 2, lz + lockerW / 2);
+group.add(seam);
+
+for (let s = 0; s < 3; s++) {
+const slit = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.024, 0.28), mat.lockerSlot);
+slit.position.set(halfW - lockerD - 0.065, lockerH - 0.2 - s * 0.055, lz);
+group.add(slit);
+}
+
+const lHandle = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.12, 0.03), mat.frame);
+lHandle.position.set(halfW - lockerD - 0.07, 0.92, lz - 0.16);
+group.add(lHandle);
+}
+}
+
+// 消火栓ボックス＋ベル
+const hydZ = 1.25;
+const hydrant = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.12, 0.62), mat.hydrant);
+hydrant.position.set(halfW - 0.14, 0.92, hydZ);
+group.add(hydrant);
+
+const hydDoor = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.96, 0.5), mat.boardBack);
+hydDoor.position.set(halfW - 0.235, 0.92, hydZ);
+group.add(hydDoor);
+
+const bell = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.06, 10), mat.frame);
+bell.rotation.z = Math.PI / 2;
+bell.position.set(halfW - 0.16, 1.68, hydZ);
+group.add(bell);
+
+// 廊下の隅に置かれた掃除バケツ＆立てかけたモップ
+const bucket = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.11, 0.28, 10), mat.bucket);
+bucket.position.set(halfW - 0.28, 0.14, 1.85);
+group.add(bucket);
+
+const mopStick = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 1.45, 6), mat.frame);
+mopStick.position.set(halfW - 0.16, 0.72, 1.98);
+mopStick.rotation.z = 0.12;
+mopStick.rotation.x = -0.06;
+group.add(mopStick);
+}
+
+return group;
+}
+
+for (let i = 0; i < SEG_COUNT; i++) {
+scene.add(createCorridorSegment(SEG_LEN - i * SEG_LEN, i));
+}
+
+// 奥の天井の非常口サイン（ピクトグラム＋EXIT）
+const exitBox = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.25, 0.08), mat.exitSign);
+exitBox.position.set(0, 2.66, -15.0);
+scene.add(exitBox);
+
+// 空気中に漂う極小ホコリ粒子（1pxドット）
+const DUST_COUNT = 160;
+const dustPositions = new Float32Array(DUST_COUNT * 3);
+for (let i = 0; i < DUST_COUNT; i++) {
+dustPositions[i * 3 + 0] = (Math.random() - 0.5) * 2.8;
+dustPositions[i * 3 + 1] = 0.25 + Math.random() * 2.5;
+dustPositions[i * 3 + 2] = -Math.random() * 14.0;
+}
+const dustGeo = new THREE.BufferGeometry();
+dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPositions, 3));
+const dustMat = new THREE.PointsMaterial({
+color: 0xd0d0d0,
+size: 0.025,
+sizeAttenuation: true,
+});
+const dustPoints = new THREE.Points(dustGeo, dustMat);
+scene.add(dustPoints);
+
+    // =========================================================
+    // 4. 1-bit 2色 8x8 ベイヤーディザ ＋ 輪郭線 ＋ 微細ノイズシェーダー
+    // =========================================================
+    const postScene = new THREE.Scene();
+    const postCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+
+    const ditherMaterial = new THREE.ShaderMaterial({
+      uniforms: {
+        tDiffuse:    { value: renderTarget.texture },
+        tDepth:      { value: depthTexture },
+        uResolution: { value: new THREE.Vector2(RENDER_W, RENDER_H) },
+        uNear:       { value: CAM_NEAR },
+        uFar:        { value: CAM_FAR },
+        uEdgeEnable: { value: 1.0 },
+        uTime:       { value: 0.0 },
+      },
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = vec4(position.xy, 0.0, 1.0);
+        }
+      `,
+      fragmentShader: `
+        precision highp float;
+
+        uniform sampler2D tDiffuse;
+        uniform sampler2D tDepth;
+        uniform vec2 uResolution;
+        uniform float uNear;
+        uniform float uFar;
+        uniform float uEdgeEnable;
+        uniform float uTime;
+
+        varying vec2 vUv;
+
+        float bayer2(vec2 p) {
+          vec2 m = floor(mod(p, 2.0));
+          if (m.y < 0.5) return (m.x < 0.5) ? 0.0 : 2.0;
+          return (m.x < 0.5) ? 3.0 : 1.0;
+        }
+
+        float bayer8x8(vec2 p) {
+          float b0 = bayer2(p);
+          float b1 = bayer2(floor(p * 0.5));
+          float b2 = bayer2(floor(p * 0.25));
+          return (16.0 * b0 + 4.0 * b1 + b2) / 64.0;
+        }
+
+        float hash(vec2 p) {
+          return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+        }
+
+        float getLinearDepth(vec2 uv) {
+          float z = texture2D(tDepth, uv).x;
+          float ndc = z * 2.0 - 1.0;
+          return (2.0 * uNear * uFar) / (uFar + uNear - ndc * (uFar - uNear));
+        }
+
+        float getLuma(vec2 uv) {
+          vec3 rgb = texture2D(tDiffuse, uv).rgb;
+          return dot(rgb, vec3(0.299, 0.587, 0.114));
+        }
+
+        void main() {
+          vec2 texel = 1.0 / uResolution;
+          float luma = getLuma(vUv);
+
+          // 周囲をわずかに落とすビネット（懐中電灯の視野感）
+          vec2 centered = vUv - 0.5;
+          float vig = 1.0 - dot(centered, centered) * 0.62;
+          luma = clamp(luma * vig, 0.0, 1.0);
+
+          // 8x8 ベイヤーディザ ＋ 暗部の極微細フィルム粒子
+          float grain = (hash(gl_FragCoord.xy + floor(uTime * 12.0)) - 0.5) * 0.035;
+          float threshold = bayer8x8(gl_FragCoord.xy);
+          float bit = step(threshold + 0.015, luma + grain);
+
+          // 深度＋輝度のシャープな輪郭線（小物・ドア・ロッカーを際立たせる）
+          if (uEdgeEnable > 0.5) {
+            float dC = getLinearDepth(vUv);
+            float dR = getLinearDepth(vUv + vec2(texel.x, 0.0));
+            float dL = getLinearDepth(vUv - vec2(texel.x, 0.0));
+            float dU = getLinearDepth(vUv + vec2(0.0, texel.y));
+            float dD = getLinearDepth(vUv - vec2(0.0, texel.y));
+
+            float depthDiff = max(
+              max(abs(dC - dR), abs(dC - dL)),
+              max(abs(dC - dU), abs(dC - dD))
+            );
+            float distFade = clamp(1.0 - (dC / 18.5), 0.0, 1.0);
+            float depthEdge = step(0.14 + dC * 0.032, depthDiff) * distFade;
+
+            float lR = getLuma(vUv + vec2(texel.x, 0.0));
+            float lD = getLuma(vUv - vec2(0.0, texel.y));
+            float lumaDiff = max(abs(luma - lR), abs(luma - lD));
+            float lumaEdge = step(0.10, lumaDiff) * distFade;
+
+            if (max(depthEdge, lumaEdge) > 0.5 && dC < 18.0 && luma > 0.025) {
+              bit = (luma > 0.46) ? 0.0 : 1.0;
+            }
+          }
+
+          // 完全2色：#000000 と #A00D0D のみ
+          vec3 crimson = vec3(160.0 / 255.0, 13.0 / 255.0, 13.0 / 255.0);
+          vec3 col = mix(vec3(0.0), crimson, bit);
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+    });
+
+    const postQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), ditherMaterial);
+    postScene.add(postQuad);
+
+    // =========================================================
+    // 5. 操作＆明滅モード制御
+    // =========================================================
+    let isPressing = false;
+    let pressHoldMs = 0;
+    const HOLD_THRESHOLD_MS = 160;
+
+    let walkDist = 0;
+    let lightMode = 0; // 0: AUTO(不規則明滅), 1: BLACKOUT(停電・懐中電灯のみ), 2: STEADY(常時点灯)
+    let edgeEnabled = true;
+    let lookUpWindow = false;
+
+    let camY = 0.72;
+    let camPitch = 0.14;
+    let camYaw = 0;
+
+    // 不規則フリッカー用タイマー
+    let flickerTimer = 0;
+    let flickerIntensity = 1.0;
+
+    function updateHud() {
+      const modeNames = ['AUTO', '停電', '常灯'];
+      btnLight.textContent = `明滅: ${modeNames[lightMode]}`;
+      infoText.textContent = `480x854 / ${modeNames[lightMode]}`;
+      btnEdge.textContent = edgeEnabled ? '輪郭線: ON' : '輪郭線: OFF';
+      btnLook.textContent = lookUpWindow ? '正面へ' : '窓を見る';
+    }
+
+    canvas.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      isPressing = true;
+      pressHoldMs = 0;
+    });
+
+    const release = () => {
+      isPressing = false;
+      pressHoldMs = 0;
+    };
+    window.addEventListener('pointerup', release);
+    window.addEventListener('pointercancel', release);
+
+    btnLight.addEventListener('click', (e) => {
+      e.stopPropagation();
+      lightMode = (lightMode + 1) % 3;
+      updateHud();
+    });
+
+    btnEdge.addEventListener('click', (e) => {
+      e.stopPropagation();
+      edgeEnabled = !edgeEnabled;
+      ditherMaterial.uniforms.uEdgeEnable.value = edgeEnabled ? 1.0 : 0.0;
+      updateHud();
+    });
+
+    btnLook.addEventListener('click', (e) => {
+      e.stopPropagation();
+      lookUpWindow = !lookUpWindow;
+      updateHud();
+    });
+
+    updateHud();
+
+    // =========================================================
+    // 6. メインループ
+    // =========================================================
+    let lastTime = performance.now();
+
+    function animate(now) {
+      const dt = Math.min(0.05, (now - lastTime) / 1000);
+      lastTime = now;
+      const timeSec = now * 0.001;
+
+      let isMoving = false;
+      if (isPressing) {
+        pressHoldMs += dt * 1000;
+        if (pressHoldMs >= HOLD_THRESHOLD_MS) {
+          isMoving = true;
+          walkDist += 2.3 * dt;
+        }
+      }
+
+      // カメラ補間（立ち歩き vs しゃがみ潜伏）
+      const targetY = isMoving ? 1.55 : 0.72;
+      const targetPitch = lookUpWindow ? 0.34 : (isMoving ? -0.02 : 0.13);
+      const targetYaw = lookUpWindow ? 0.58 : 0.0;
+
+      const lerpRate = Math.min(1, dt * 6.5);
+      camY += (targetY - camY) * lerpRate;
+      camPitch += (targetPitch - camPitch) * lerpRate;
+      camYaw += (targetYaw - camYaw) * lerpRate;
+
+      const bobY = isMoving
+        ? Math.sin(walkDist * 4.4) * 0.042
+        : Math.sin(timeSec * 1.6) * 0.006;
+      const bobX = isMoving
+        ? Math.cos(walkDist * 2.2) * 0.018
+        : 0;
+
+      const loopSpan = SEG_LEN * 2;
+      const loopZ = -(walkDist % loopSpan);
+
+      camera.position.set(bobX, camY + bobY, loopZ);
+      camera.rotation.order = 'YXZ';
+      camera.rotation.set(camPitch, camYaw, 0);
+
+      // 懐中電灯も手振れ付きで追従
+      const swayX = Math.sin(timeSec * 1.9) * 0.08 + (lookUpWindow ? -2.2 : 0);
+      const swayY = Math.cos(timeSec * 1.3) * 0.05 + (lookUpWindow ? 0.9 : 0);
+      flashLight.position.set(bobX + 0.14, camY - 0.15 + bobY, loopZ + 0.12);
+      flashTarget.position.set(swayX, camY - 0.1 + swayY, loopZ - 5.5);
+      nearFill.position.set(bobX, camY + 0.05, loopZ + 0.25);
+
+      // 蛍光灯の不規則な明滅（ジジッ…消灯…一瞬パッと点く）
+      if (lightMode === 0) {
+        flickerTimer -= dt;
+        if (flickerTimer <= 0) {
+          const r = Math.random();
+          if (r < 0.18) {
+            // 一瞬の消灯
+            flickerIntensity = 0.0;
+            flickerTimer = 0.05 + Math.random() * 0.14;
+          } else if (r < 0.42) {
+            // ジジッと弱く明滅
+            flickerIntensity = 0.25 + Math.random() * 0.55;
+            flickerTimer = 0.04 + Math.random() * 0.08;
+          } else {
+            // しばらく安定点灯
+            flickerIntensity = 1.0;
+            flickerTimer = 0.35 + Math.random() * 1.4;
+          }
+        }
+      } else if (lightMode === 1) {
+        // 停電モード（蛍光灯オフ・懐中電灯のみ）
+        flickerIntensity = 0.0;
+      } else {
+        flickerIntensity = 1.0;
+      }
+
+      flickerLight.position.set(0, 2.7, loopZ - 4.8);
+      flickerLight.intensity = 2.4 * flickerIntensity;
+      const tubeVal = Math.floor(40 + 215 * flickerIntensity);
+      mat.tubeFlicker.color.setRGB(tubeVal / 255, tubeVal / 255, tubeVal / 255);
+
+      // 停電時は懐中電灯もわずかに不安定に
+      flashLight.intensity = lightMode === 1
+        ? 4.0 + Math.sin(timeSec * 23.0) * 0.18
+        : 3.8;
+
+      // 非常口サインの微かな明滅
+      exitBox.visible = (lightMode === 1)
+        ? (Math.floor(now / 1200) % 4 !== 0)
+        : (Math.floor(now / 850) % 2 === 0);
+      exitBox.position.z = loopZ - 14.8;
+
+      // 浮遊ホコリをゆっくり漂わせ、プレイヤー前方に再配置
+      const posAttr = dustGeo.attributes.position;
+      for (let i = 0; i < DUST_COUNT; i++) {
+        let x = posAttr.getX(i) + Math.sin(timeSec + i) * 0.0012;
+        let y = posAttr.getY(i) - 0.0018;
+        let z = posAttr.getZ(i);
+        if (y < 0.15) y = 2.75;
+        if (z > loopZ + 0.5) z -= 14.0;
+        if (z < loopZ - 13.5) z += 14.0;
+        posAttr.setXYZ(i, x, y, z);
+      }
+      posAttr.needsUpdate = true;
+
+      ditherMaterial.uniforms.uTime.value = timeSec;
+      stateText.textContent = isMoving ? 'WALKING' : 'HIDING';
+
+      // パス1：3D空間＋深度をオフスクリーン描画
+      renderer.setRenderTarget(renderTarget);
+      renderer.render(scene, camera);
+
+      // パス2：1-bit 2色ディザ＋輪郭線＋微細粒子で出力
+      renderer.setRenderTarget(null);
+      renderer.render(postScene, postCamera);
+
+      requestAnimationFrame(animate);
+    }
+
+    requestAnimationFrame(animate);
+  </script>
+</body>
+</html>
