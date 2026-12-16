@@ -1,0 +1,1539 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>DEADMAN 3D - Ultra-Fine 1-bit Guardian</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-user-select: none;
+      user-select: none;
+      -webkit-touch-callout: none;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: #000000;
+      color: #A00D0D;
+      font-family: "MS Gothic", "Courier New", monospace;
+      overflow: hidden;
+      touch-action: none;
+    }
+
+    #wrap {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #000000;
+    }
+
+    /* 9:16 縦画面固定 */
+    #frame {
+      position: relative;
+      height: 100vh;
+      height: 100dvh;
+      max-width: 100vw;
+      aspect-ratio: 9 / 16;
+      background: #000000;
+      border: 1px solid #A00D0D;
+      overflow: hidden;
+    }
+
+    @media (max-aspect-ratio: 9 / 16) {
+      #frame {
+        width: 100vw;
+        height: auto;
+      }
+    }
+
+    #gl-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+    }
+
+    #hud-top {
+      position: absolute;
+      top: 8px;
+      left: 8px;
+      right: 8px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 11px;
+      pointer-events: none;
+    }
+
+    .hud-tag {
+      background: #000000;
+      border: 1px solid #A00D0D;
+      padding: 2px 6px;
+    }
+
+    #hud-bottom {
+      position: absolute;
+      bottom: 10px;
+      left: 8px;
+      right: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    #hint {
+      font-size: 10px;
+      text-align: center;
+      background: #000000;
+      border: 1px solid #A00D0D;
+      padding: 4px 6px;
+      pointer-events: none;
+    }
+
+    #btn-row {
+      display: flex;
+      gap: 5px;
+    }
+
+    .btn {
+      flex: 1;
+      background: #000000;
+      color: #A00D0D;
+      border: 1px solid #A00D0D;
+      padding: 8px 2px;
+      font-family: inherit;
+      font-size: 10px;
+      cursor: pointer;
+    }
+
+    .btn:active {
+      background: #A00D0D;
+      color: #000000;
+    }
+
+    #img-input {
+      display: none;
+    }
+  </style>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.160.0/build/three.module.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="wrap">
+    <div id="frame">
+      <canvas id="gl-canvas"></canvas>
+
+      <div id="hud-top">
+        <span id="state-text" class="hud-tag">STAND</span>
+        <span id="info-text" class="hud-tag">番人: 1-bit仮絵 (中)</span>
+      </div>
+
+      <div id="hud-bottom">
+        <div id="hint">長押し：前進＆指ずらしでライト移動 ／ 離す：静止</div>
+        <div id="btn-row">
+          <button id="btn-dist" class="btn">距離: 中</button>
+          <button id="btn-light" class="btn">ライト: 安定</button>
+          <button id="btn-img" class="btn">画像読込</button>
+        </div>
+      </div>
+
+      <input id="img-input" type="file" accept="image/*" />
+    </div>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+
+    // =========================================================
+    // 1. レンダラー＆2パス用レンダーターゲット（深度比較用）
+    // =========================================================
+    const RENDER_W = 480;
+    const RENDER_H = 854;
+    const CAM_NEAR = 0.08;
+    const CAM_FAR = 26.0;
+
+    const canvas = document.getElementById('gl-canvas');
+    const stateText = document.getElementById('state-text');
+    const infoText = document.getElementById('info-text');
+    const btnDist = document.getElementById('btn-dist');
+    const btnLight = document.getElementById('btn-light');
+    const btnImg = document.getElementById('btn-img');
+    const imgInput = document.getElementById('img-input');
+
+    const renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: false,
+      powerPreference: 'high-performance',
+    });
+    renderer.setPixelRatio(1);
+    renderer.setSize(RENDER_W, RENDER_H, false);
+    renderer.autoClear = false;
+
+    function createTargetWithDepth() {
+      const depthTex = new THREE.DepthTexture(RENDER_W, RENDER_H);
+      depthTex.type = THREE.UnsignedIntType;
+      depthTex.minFilter = THREE.NearestFilter;
+      depthTex.magFilter = THREE.NearestFilter;
+
+      return new THREE.WebGLRenderTarget(RENDER_W, RENDER_H, {
+        minFilter: THREE.NearestFilter,
+        magFilter: THREE.NearestFilter,
+        depthBuffer: true,
+        depthTexture: depthTex,
+      });
+    }
+
+    const envTarget = createTargetWithDepth();
+    const guardianTarget = createTargetWithDepth();
+
+    // =========================================================
+    // 2. プロシージャル・テクスチャ生成（廊下＋仮番人イラスト）
+    // =========================================================
+    function makeCanvasTex(w, h, drawFn, repeatX = 1, repeatY = 1) {
+      const c = document.createElement('canvas');
+      c.width = w;
+      c.height = h;
+      const g = c.getContext('2d');
+      drawFn(g, w, h);
+      const tex = new THREE.CanvasTexture(c);
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(repeatX, repeatY);
+      tex.minFilter = THREE.LinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      tex.generateMipmaps = false;
+      return tex;
+    }
+
+    const texFloor = makeCanvasTex(256, 256, (g, w, h) => {
+      g.fillStyle = '#5a5a5a';
+      g.fillRect(0, 0, w, h);
+      const step = 64;
+      for (let y = 0; y < h; y += step) {
+        for (let x = 0; x < w; x += step) {
+          const v = 76 + ((x * 7 + y * 13) % 24);
+          g.fillStyle = `rgb(${v},${v},${v})`;
+          g.fillRect(x + 1, y + 1, step - 2, step - 2);
+        }
+      }
+      for (let i = 0; i < 450; i++) {
+        const v = Math.random() > 0.5 ? 125 : 38;
+        g.fillStyle = `rgba(${v},${v},${v},0.22)`;
+        g.fillRect(Math.random() * w, Math.random() * h, 2 + Math.random() * 8, 2);
+      }
+      g.strokeStyle = '#1f1f1f';
+      g.lineWidth = 2;
+      for (let p = 0; p <= w; p += step) {
+        g.beginPath(); g.moveTo(p, 0); g.lineTo(p, h); g.stroke();
+        g.beginPath(); g.moveTo(0, p); g.lineTo(w, p); g.stroke();
+      }
+    }, 3, 4);
+
+    const texWall = makeCanvasTex(256, 256, (g, w, h) => {
+      const grad = g.createLinearGradient(0, 0, 0, h);
+      grad.addColorStop(0.0, '#4a4a4a');
+      grad.addColorStop(0.14, '#9c9c9c');
+      grad.addColorStop(0.62, '#929292');
+      grad.addColorStop(0.64, '#333333');
+      grad.addColorStop(0.67, '#6e6e6e');
+      grad.addColorStop(0.92, '#5a5a5a');
+      grad.addColorStop(1.0, '#2e2e2e');
+      g.fillStyle = grad;
+      g.fillRect(0, 0, w, h);
+
+      for (let i = 0; i < 24; i++) {
+        const x = Math.random() * w;
+        const y = Math.random() * h;
+        const r = 10 + Math.random() * 28;
+        const rg = g.createRadialGradient(x, y, 1, x, y, r);
+        rg.addColorStop(0, 'rgba(20,20,20,0.32)');
+        rg.addColorStop(1, 'rgba(20,20,20,0)');
+        g.fillStyle = rg;
+        g.fillRect(x - r, y - r, r * 2, r * 2);
+      }
+
+      g.strokeStyle = 'rgba(15,15,15,0.75)';
+      g.lineWidth = 1.5;
+      for (let c = 0; c < 4; c++) {
+        let cx = Math.random() * w;
+        let cy = Math.random() * h * 0.6;
+        g.beginPath();
+        g.moveTo(cx, cy);
+        for (let s = 0; s < 10; s++) {
+          cx += (Math.random() - 0.5) * 14;
+          cy += 5 + Math.random() * 10;
+          g.lineTo(cx, cy);
+        }
+        g.stroke();
+      }
+    }, 2, 1);
+
+    const texWood = makeCanvasTex(256, 256, (g, w, h) => {
+      g.fillStyle = '#6c6c6c';
+      g.fillRect(0, 0, w, h);
+      const plankW = 32;
+      for (let x = 0; x < w; x += plankW) {
+        const base = 86 + ((x * 5) % 24);
+        g.fillStyle = `rgb(${base},${base},${base})`;
+        g.fillRect(x + 2, 0, plankW - 3, h);
+        for (let k = 0; k < 10; k++) {
+          const lx = x + 3 + Math.random() * (plankW - 5);
+          const v = base + (Math.random() > 0.5 ? 20 : -22);
+          g.fillStyle = `rgba(${v},${v},${v},0.4)`;
+          g.fillRect(lx, 0, 1.5, h);
+        }
+        g.fillStyle = '#181818';
+        g.fillRect(x, 0, 2, h);
+      }
+    }, 3, 1);
+
+    const texCeiling = makeCanvasTex(256, 256, (g, w, h) => {
+      g.fillStyle = '#484848';
+      g.fillRect(0, 0, w, h);
+      g.strokeStyle = '#1f1f1f';
+      g.lineWidth = 2;
+      for (let p = 0; p <= 256; p += 64) {
+        g.beginPath(); g.moveTo(p, 0); g.lineTo(p, 256); g.stroke();
+        g.beginPath(); g.moveTo(0, p); g.lineTo(256, p); g.stroke();
+      }
+      g.fillStyle = '#222222';
+      for (let i = 0; i < 700; i++) {
+        g.fillRect(Math.random() * w, Math.random() * h, 1.5, 1.5);
+      }
+    }, 2, 3);
+
+    const texPaper = makeCanvasTex(128, 160, (g, w, h) => {
+      g.fillStyle = '#f2f2f2';
+      g.fillRect(0, 0, w, h);
+      g.strokeStyle = '#222222';
+      g.lineWidth = 4;
+      g.strokeRect(2, 2, w - 4, h - 4);
+      g.fillStyle = '#141414';
+      g.fillRect(14, 16, w - 28, 12);
+      for (let y = 40; y < h - 18; y += 12) {
+        const lineW = (y % 36 === 0) ? w * 0.45 : w - 28 - Math.random() * 14;
+        g.fillStyle = '#2c2c2c';
+        g.fillRect(14, y, lineW, 5);
+      }
+    });
+
+    const texFrostedGlass = makeCanvasTex(128, 256, (g, w, h) => {
+      g.fillStyle = '#121212';
+      g.fillRect(0, 0, w, h);
+      for (let i = 0; i < 280; i++) {
+        const v = 18 + Math.random() * 40;
+        g.fillStyle = `rgba(${v},${v},${v},0.35)`;
+        g.fillRect(Math.random() * w, Math.random() * h, 4, 4);
+      }
+      g.fillStyle = '#d4d4d4';
+      g.fillRect(0, h * 0.5 - 3, w, 6);
+    });
+
+    const texExit = makeCanvasTex(256, 96, (g, w, h) => {
+      g.fillStyle = '#f5f5f5';
+      g.fillRect(0, 0, w, h);
+      g.strokeStyle = '#111111';
+      g.lineWidth = 6;
+      g.strokeRect(4, 4, w - 8, h - 8);
+      g.fillStyle = '#111111';
+      g.beginPath(); g.arc(54, 26, 9, 0, Math.PI * 2); g.fill();
+      g.fillRect(46, 36, 16, 26);
+      g.font = 'bold 46px monospace';
+      g.textAlign = 'left';
+      g.textBaseline = 'middle';
+      g.fillText('EXIT', 102, 52);
+    });
+
+    function makeClassPlateTex(label) {
+      return makeCanvasTex(128, 64, (g, w, h) => {
+        g.fillStyle = '#efefef';
+        g.fillRect(0, 0, w, h);
+        g.strokeStyle = '#111111';
+        g.lineWidth = 5;
+        g.strokeRect(3, 3, w - 6, h - 6);
+        g.fillStyle = '#111111';
+        g.font = 'bold 34px monospace';
+        g.textAlign = 'center';
+        g.textBaseline = 'middle';
+        g.fillText(label, w / 2, h / 2 + 2);
+      });
+    }
+
+    const texHydrant = makeCanvasTex(128, 192, (g, w, h) => {
+      g.fillStyle = '#b8b8b8';
+      g.fillRect(0, 0, w, h);
+      g.strokeStyle = '#181818';
+      g.lineWidth = 6;
+      g.strokeRect(8, 8, w - 16, h - 16);
+      g.fillStyle = '#222222';
+      g.fillRect(24, 24, w - 48, 28);
+      g.fillStyle = '#ececec';
+      g.fillRect(34, 32, w - 68, 12);
+      g.fillStyle = '#222222';
+      for (let x = 24; x < w - 24; x += 14) {
+        g.fillRect(x, 76, 6, 86);
+      }
+    });
+
+    // 仮の超繊細「逆さまの生徒」2Dアート（画像未読み込み時のプレビュー用）
+    function makeDefaultGuardianTex() {
+      const c = document.createElement('canvas');
+      c.width = 512;
+      c.height = 680;
+      const g = c.getContext('2d');
+      g.clearRect(0, 0, c.width, c.height);
+
+      const cx = 256;
+
+      // 垂れ下がる無数の細い髪の束（下方向）
+      for (let i = 0; i < 64; i++) {
+        const ox = cx + (Math.random() - 0.5) * 140;
+        const startY = 420 + (Math.random() - 0.5) * 35;
+        const len = 130 + Math.random() * 115;
+        g.strokeStyle = i % 3 === 0 ? '#5c5c5c' : '#262626';
+        g.lineWidth = 1.5 + Math.random() * 2.5;
+        g.beginPath();
+        g.moveTo(ox, startY);
+        g.bezierCurveTo(
+          ox + (Math.random() - 0.5) * 45, startY + len * 0.35,
+          ox + (Math.random() - 0.5) * 55, startY + len * 0.7,
+          ox + (Math.random() - 0.5) * 35, startY + len
+        );
+        g.stroke();
+      }
+
+      // 逆さまの両脚（天井に張り付く）
+      g.lineCap = 'round';
+      g.lineJoin = 'round';
+      [-1, 1].forEach((s) => {
+        g.strokeStyle = '#9a9a9a';
+        g.lineWidth = 28;
+        g.beginPath();
+        g.moveTo(cx + s * 42, 165);
+        g.lineTo(cx + s * 135, 115);
+        g.lineTo(cx + s * 78, 35);
+        g.stroke();
+
+        g.strokeStyle = '#303030';
+        g.lineWidth = 3;
+        g.stroke();
+      });
+
+      // 破れたスカート
+      g.fillStyle = '#404040';
+      g.beginPath();
+      g.moveTo(cx - 85, 130);
+      g.lineTo(cx + 85, 130);
+      g.lineTo(cx + 62, 225);
+      g.lineTo(cx + 22, 208);
+      g.lineTo(cx, 232);
+      g.lineTo(cx - 28, 210);
+      g.lineTo(cx - 65, 225);
+      g.closePath();
+      g.fill();
+      g.strokeStyle = '#a0a0a0';
+      g.lineWidth = 2;
+      g.stroke();
+
+      // 背骨と露出した肋骨
+      g.fillStyle = '#cfcfcf';
+      for (let y = 215; y <= 335; y += 16) {
+        g.fillRect(cx - 12, y, 24, 11);
+        g.strokeStyle = '#202020';
+        g.lineWidth = 2;
+        g.strokeRect(cx - 12, y, 24, 11);
+      }
+      for (let r = 0; r < 6; r++) {
+        const ry = 250 + r * 16;
+        const rw = 62 - Math.abs(r - 2) * 8;
+        [-1, 1].forEach((s) => {
+          g.strokeStyle = '#e0e0e0';
+          g.lineWidth = 8;
+          g.beginPath();
+          g.moveTo(cx + s * 8, ry);
+          g.quadraticCurveTo(cx + s * rw, ry - 6, cx + s * (rw * 0.72), ry + 14);
+          g.stroke();
+          g.strokeStyle = '#1c1c1c';
+          g.lineWidth = 2;
+          g.stroke();
+        });
+      }
+
+      // 破れたセーラー服の襟
+      g.fillStyle = '#484848';
+      g.beginPath();
+      g.moveTo(cx - 90, 330);
+      g.lineTo(cx + 90, 330);
+      g.lineTo(cx + 65, 395);
+      g.lineTo(cx, 375);
+      g.lineTo(cx - 65, 395);
+      g.closePath();
+      g.fill();
+      g.strokeStyle = '#d8d8d8';
+      g.lineWidth = 3;
+      g.beginPath();
+      g.moveTo(cx - 72, 342); g.lineTo(cx, 386); g.lineTo(cx + 72, 342);
+      g.stroke();
+
+      // 異様に長い両腕＋5本指の鉤爪
+      [-1, 1].forEach((s) => {
+        g.strokeStyle = '#b4b4b4';
+        g.lineWidth = 22;
+        g.beginPath();
+        g.moveTo(cx + s * 68, 358);
+        g.lineTo(cx + s * 178, 368);
+        g.lineTo(cx + s * 162, 505);
+        g.stroke();
+
+        g.strokeStyle = '#222222';
+        g.lineWidth = 2.5;
+        g.stroke();
+
+        // 手のひら＋長い指
+        const hx = cx + s * 162;
+        const hy = 512;
+        g.fillStyle = '#c4c4c4';
+        g.beginPath();
+        g.arc(hx, hy, 18, 0, Math.PI * 2);
+        g.fill();
+
+        for (let f = -2; f <= 2; f++) {
+          const ang = Math.PI / 2 + f * 0.34;
+          const fx1 = hx + Math.cos(ang) * 38;
+          const fy1 = hy + Math.sin(ang) * 44;
+          const fx2 = hx + Math.cos(ang + f * 0.1) * 72;
+          const fy2 = hy + Math.sin(ang) * 86;
+
+          g.strokeStyle = '#dcdcdc';
+          g.lineWidth = 7;
+          g.beginPath();
+          g.moveTo(hx, hy);
+          g.quadraticCurveTo(fx1, fy1, fx2, fy2);
+          g.stroke();
+
+          g.strokeStyle = '#181818';
+          g.lineWidth = 2;
+          g.stroke();
+        }
+      });
+
+      // 逆さまの顔（大きく開いた口＋細かい歯＋窪んだ眼窩）
+      const faceY = 445;
+      const headGrad = g.createRadialGradient(cx, faceY, 12, cx, faceY, 70);
+      headGrad.addColorStop(0, '#f0f0f0');
+      headGrad.addColorStop(0.75, '#a8a8a8');
+      headGrad.addColorStop(1, '#363636');
+      g.fillStyle = headGrad;
+      g.beginPath();
+      g.ellipse(cx, faceY, 54, 66, 0, 0, Math.PI * 2);
+      g.fill();
+      g.strokeStyle = '#141414';
+      g.lineWidth = 3;
+      g.stroke();
+
+      // 大きく開いた口（逆さまなので上側）
+      g.fillStyle = '#0c0c0c';
+      g.beginPath();
+      g.ellipse(cx, faceY - 26, 28, 22, 0, 0, Math.PI * 2);
+      g.fill();
+
+      // 細かい歯
+      g.fillStyle = '#ffffff';
+      for (let t = -4; t <= 4; t++) {
+        const tx = cx + t * 6;
+        g.beginPath();
+        g.moveTo(tx - 2.5, faceY - 44);
+        g.lineTo(tx, faceY - 31);
+        g.lineTo(tx + 2.5, faceY - 44);
+        g.fill();
+
+        g.beginPath();
+        g.moveTo(tx - 2.5, faceY - 8);
+        g.lineTo(tx, faceY - 20);
+        g.lineTo(tx + 2.5, faceY - 8);
+        g.fill();
+      }
+
+      // 鼻腔
+      g.fillStyle = '#161616';
+      g.fillRect(cx - 6, faceY + 2, 4, 8);
+      g.fillRect(cx + 2, faceY + 2, 4, 8);
+
+      // 窪んだ眼窩＋光る瞳（逆さまなので下側）
+      [-22, 22].forEach((ex) => {
+        g.fillStyle = '#080808';
+        g.beginPath();
+        g.ellipse(cx + ex, faceY + 24, 15, 12, 0, 0, Math.PI * 2);
+        g.fill();
+
+        g.fillStyle = '#ffffff';
+        g.beginPath();
+        g.arc(cx + ex, faceY + 24, 3.2, 0, Math.PI * 2);
+        g.fill();
+      });
+
+      const tex = new THREE.CanvasTexture(c);
+      tex.minFilter = THREE.LinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      tex.generateMipmaps = false;
+      return { tex, aspect: c.width / c.height };
+    }
+
+    // 読み込んだJPG/PNGの外周背景を自動透過抜き（フラッドフィル）
+    function extractForegroundTexture(img) {
+      const maxDim = 768;
+      const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+      const w = Math.max(2, Math.round(img.width * scale));
+      const h = Math.max(2, Math.round(img.height * scale));
+
+      const c = document.createElement('canvas');
+      c.width = w;
+      c.height = h;
+      const g = c.getContext('2d', { willReadFrequently: true });
+      g.drawImage(img, 0, 0, w, h);
+
+      const imgData = g.getImageData(0, 0, w, h);
+      const data = imgData.data;
+
+      // すでに透過PNGならそのまま使用
+      let hasTransparent = false;
+      for (let i = 3; i < data.length; i += 16) {
+        if (data[i] < 245) {
+          hasTransparent = true;
+          break;
+        }
+      }
+
+      if (!hasTransparent) {
+        // 四隅の平均色を背景色としてサンプリング
+        const corners = [
+          0,
+          (w - 1) * 4,
+          ((h - 1) * w) * 4,
+          ((h - 1) * w + (w - 1)) * 4,
+        ];
+        let bgR = 0, bgG = 0, bgB = 0;
+        for (const idx of corners) {
+          bgR += data[idx];
+          bgG += data[idx + 1];
+          bgB += data[idx + 2];
+        }
+        bgR /= 4; bgG /= 4; bgB /= 4;
+
+        const visited = new Uint8Array(w * h);
+        const queue = new Int32Array(w * h);
+        let qHead = 0, qTail = 0;
+
+        const pushIfBg = (x, y) => {
+          const p = y * w + x;
+          if (visited[p]) return;
+          const idx = p * 4;
+          const dr = data[idx] - bgR;
+          const dg = data[idx + 1] - bgG;
+          const db = data[idx + 2] - bgB;
+          const distSq = dr * dr + dg * dg + db * db;
+          if (distSq < 26 * 26) {
+            visited[p] = 1;
+            queue[qTail++] = p;
+          }
+        };
+
+        // 外周4辺をシードにする
+        for (let x = 0; x < w; x++) {
+          pushIfBg(x, 0);
+          pushIfBg(x, h - 1);
+        }
+        for (let y = 0; y < h; y++) {
+          pushIfBg(0, y);
+          pushIfBg(w - 1, y);
+        }
+
+        // BFSで外側の背景領域だけ透明化
+        while (qHead < qTail) {
+          const p = queue[qHead++];
+          data[p * 4 + 3] = 0;
+          const x = p % w;
+          const y = (p - x) / w;
+          if (x > 0) pushIfBg(x - 1, y);
+          if (x < w - 1) pushIfBg(x + 1, y);
+          if (y > 0) pushIfBg(x, y - 1);
+          if (y < h - 1) pushIfBg(x, y + 1);
+        }
+
+        g.putImageData(imgData, 0, 0);
+      }
+
+      const tex = new THREE.CanvasTexture(c);
+      tex.minFilter = THREE.LinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      tex.generateMipmaps = false;
+      return { tex, aspect: w / h };
+    }
+
+    // =========================================================
+    // 3. シーン1：3D廊下＋懐中電灯リグ
+    // =========================================================
+    const envScene = new THREE.Scene();
+    envScene.background = new THREE.Color(0x000000);
+    envScene.fog = new THREE.Fog(0x000000, 1.2, 18.0);
+
+    const camera = new THREE.PerspectiveCamera(62, RENDER_W / RENDER_H, CAM_NEAR, CAM_FAR);
+    camera.position.set(0, 1.55, 0);
+
+    envScene.add(new THREE.AmbientLight(0xffffff, 0.015));
+
+    const torchRig = new THREE.Group();
+    envScene.add(torchRig);
+
+    const spotTarget = new THREE.Object3D();
+    envScene.add(spotTarget);
+
+    const spotCore = new THREE.SpotLight(0xffffff, 8.5, 22.0, Math.PI / 8.8, 0.32, 1.3);
+    spotCore.target = spotTarget;
+    envScene.add(spotCore);
+
+    const spotSpill = new THREE.SpotLight(0xffffff, 2.2, 14.0, Math.PI / 4.2, 0.72, 1.7);
+    spotSpill.target = spotTarget;
+    envScene.add(spotSpill);
+
+    // たまにチカチカする廊下奥の天井蛍光灯
+    const ceilFlickerEnv = new THREE.PointLight(0xffffff, 0.0, 11.0, 1.9);
+    envScene.add(ceilFlickerEnv);
+
+    // 懐中電灯本体（画面右下）
+    const torchBody = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.026, 0.024, 0.28, 10),
+      new THREE.MeshLambertMaterial({ color: 0x303030 })
+    );
+    torchBody.rotation.x = Math.PI / 2;
+    torchBody.position.set(0, 0, 0.04);
+    torchRig.add(torchBody);
+
+    const torchHead = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.042, 0.028, 0.075, 12),
+      new THREE.MeshLambertMaterial({ color: 0x707070 })
+    );
+    torchHead.rotation.x = Math.PI / 2;
+    torchHead.position.set(0, 0, -0.11);
+    torchRig.add(torchHead);
+
+    const torchRimMat = new THREE.MeshBasicMaterial({ color: 0xd8d8d8 });
+    const torchLensRim = new THREE.Mesh(new THREE.TorusGeometry(0.041, 0.004, 6, 14), torchRimMat);
+    torchLensRim.position.set(0, 0, -0.148);
+    torchRig.add(torchLensRim);
+
+    const beamConeGeo = new THREE.ConeGeometry(0.95, 4.6, 18, 1, true);
+    beamConeGeo.translate(0, -2.3, 0);
+    beamConeGeo.rotateX(Math.PI / 2);
+    const beamConeMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.055,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+    });
+    const beamCone = new THREE.Mesh(beamConeGeo, beamConeMat);
+    beamCone.position.set(0, 0, -0.15);
+    torchRig.add(beamCone);
+
+    const mat = {
+      floor:       new THREE.MeshLambertMaterial({ map: texFloor }),
+      ceiling:     new THREE.MeshLambertMaterial({ map: texCeiling }),
+      wall:        new THREE.MeshLambertMaterial({ map: texWall }),
+      wood:        new THREE.MeshLambertMaterial({ map: texWood }),
+      baseboard:   new THREE.MeshLambertMaterial({ color: 0x1c1c1c }),
+      pillar:      new THREE.MeshLambertMaterial({ map: texWall, color: 0xd0d0d0 }),
+      frame:       new THREE.MeshLambertMaterial({ color: 0xe6e6e6 }),
+      door:        new THREE.MeshLambertMaterial({ map: texWood, color: 0xb8b8b8 }),
+      glassFrost:  new THREE.MeshLambertMaterial({ map: texFrostedGlass }),
+      lockerBody:  new THREE.MeshLambertMaterial({ color: 0x9a9a9a }),
+      lockerTrim:  new THREE.MeshLambertMaterial({ color: 0xd8d8d8 }),
+      lockerDark:  new THREE.MeshBasicMaterial({ color: 0x000000 }),
+      lockerSlot:  new THREE.MeshLambertMaterial({ color: 0x121212 }),
+      boardFrame:  new THREE.MeshLambertMaterial({ color: 0xe0e0e0 }),
+      boardBack:   new THREE.MeshLambertMaterial({ color: 0x2c2c2c }),
+      paper:       new THREE.MeshLambertMaterial({ map: texPaper }),
+      fixtureBase: new THREE.MeshLambertMaterial({ color: 0x585858 }),
+      tubeOff:     new THREE.MeshLambertMaterial({ color: 0x707070 }),
+      tubeFlicker: new THREE.MeshBasicMaterial({ color: 0x404040 }),
+      pipe:        new THREE.MeshLambertMaterial({ color: 0x8e8e8e }),
+      hydrant:     new THREE.MeshLambertMaterial({ map: texHydrant }),
+      bucket:      new THREE.MeshLambertMaterial({ color: 0xb8b8b8 }),
+      outsideBldg: new THREE.MeshBasicMaterial({ color: 0x141414 }),
+      exitSign:    new THREE.MeshBasicMaterial({ map: texExit }),
+    };
+
+    const SEG_LEN = 4.6;
+    const SEG_COUNT = 7;
+
+    function createCorridorSegment(zOffset, index) {
+      const group = new THREE.Group();
+      group.position.z = zOffset;
+      const W = 3.0;
+      const H = 3.0;
+      const halfW = W / 2;
+
+      const floor = new THREE.Mesh(new THREE.PlaneGeometry(W, SEG_LEN), mat.floor);
+      floor.rotation.x = -Math.PI / 2;
+      group.add(floor);
+
+      const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(W, SEG_LEN), mat.ceiling);
+      ceiling.rotation.x = Math.PI / 2;
+      ceiling.position.y = H;
+      group.add(ceiling);
+
+      const bbL = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.14, SEG_LEN), mat.baseboard);
+      bbL.position.set(-halfW + 0.08, 0.07, 0);
+      group.add(bbL);
+
+      const bbR = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.14, SEG_LEN), mat.baseboard);
+      bbR.position.set(halfW - 0.08, 0.07, 0);
+      group.add(bbR);
+
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(W, 0.18, 0.24), mat.pillar);
+      beam.position.set(0, H - 0.09, -SEG_LEN / 2);
+      group.add(beam);
+
+      [-0.7, 0.78].forEach((px) => {
+        const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, SEG_LEN, 6), mat.pipe);
+        pipe.rotation.x = Math.PI / 2;
+        pipe.position.set(px, H - 0.04, 0);
+        group.add(pipe);
+      });
+
+      const fixture = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.05, 1.32), mat.fixtureBase);
+      fixture.position.set(0, H - 0.025, 0);
+      group.add(fixture);
+
+      const tMat = (index % 2 === 0) ? mat.tubeFlicker : mat.tubeOff;
+      [-0.07, 0.07].forEach((tx) => {
+        const tube = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.04, 1.18), tMat);
+        tube.position.set(tx, H - 0.07, 0);
+        group.add(tube);
+      });
+
+      // 左側：窓
+      const leftLower = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.02, SEG_LEN), mat.wood);
+      leftLower.position.set(-halfW, 0.51, 0);
+      group.add(leftLower);
+
+      const leftUpper = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.44, SEG_LEN), mat.wall);
+      leftUpper.position.set(-halfW, H - 0.22, 0);
+      group.add(leftUpper);
+
+      const leftPillar = new THREE.Mesh(new THREE.BoxGeometry(0.24, H, 0.26), mat.pillar);
+      leftPillar.position.set(-halfW + 0.05, H / 2, -SEG_LEN / 2);
+      group.add(leftPillar);
+
+      const sill = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.06, SEG_LEN - 0.26), mat.frame);
+      sill.position.set(-halfW + 0.04, 1.05, 0);
+      group.add(sill);
+
+      const transomBar = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.05, SEG_LEN - 0.26), mat.frame);
+      transomBar.position.set(-halfW, 2.15, 0);
+      group.add(transomBar);
+
+      const midBar = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.04, SEG_LEN - 0.26), mat.frame);
+      midBar.position.set(-halfW, 1.58, 0);
+      group.add(midBar);
+
+      [-1.08, 0.0, 1.08].forEach((mz) => {
+        const mullionV = new THREE.Mesh(new THREE.BoxGeometry(0.07, 1.5, 0.05), mat.frame);
+        mullionV.position.set(-halfW, 1.8, mz);
+        group.add(mullionV);
+      });
+
+      const outsideBldg = new THREE.Mesh(new THREE.BoxGeometry(0.2, 5.2, SEG_LEN), mat.outsideBldg);
+      outsideBldg.position.set(-halfW - 5.4, 1.8, 0);
+      group.add(outsideBldg);
+
+      // 右側：扉・掲示板・ロッカー・消火栓
+      const rightWall = new THREE.Mesh(new THREE.BoxGeometry(0.14, H, SEG_LEN), mat.wall);
+      rightWall.position.set(halfW, H / 2, 0);
+      group.add(rightWall);
+
+      const rightPillar = new THREE.Mesh(new THREE.BoxGeometry(0.28, H, 0.28), mat.pillar);
+      rightPillar.position.set(halfW - 0.08, H / 2, -SEG_LEN / 2);
+      group.add(rightPillar);
+
+      if (index % 2 === 0) {
+        const doorZ = -0.8;
+        const doorFrame = new THREE.Mesh(new THREE.BoxGeometry(0.24, 2.42, 1.58), mat.frame);
+        doorFrame.position.set(halfW - 0.06, 1.21, doorZ);
+        group.add(doorFrame);
+
+        const doorPanel = new THREE.Mesh(new THREE.BoxGeometry(0.26, 2.02, 1.38), mat.door);
+        doorPanel.position.set(halfW - 0.06, 1.03, doorZ);
+        group.add(doorPanel);
+
+        [-0.31, 0.31].forEach((gz) => {
+          const gBorder = new THREE.Mesh(new THREE.BoxGeometry(0.28, 1.0, 0.44), mat.frame);
+          gBorder.position.set(halfW - 0.06, 1.46, doorZ + gz);
+          group.add(gBorder);
+
+          const dGlass = new THREE.Mesh(new THREE.BoxGeometry(0.29, 0.92, 0.36), mat.glassFrost);
+          dGlass.position.set(halfW - 0.06, 1.46, doorZ + gz);
+          group.add(dGlass);
+        });
+
+        const plateMat = new THREE.MeshLambertMaterial({
+          map: makeClassPlateTex(index % 4 === 0 ? '2-A' : '2-B'),
+        });
+        const signPlate = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.17, 0.04), plateMat);
+        signPlate.position.set(halfW - 0.26, 2.38, doorZ + 0.82);
+        group.add(signPlate);
+
+        const boardZ = 1.08;
+        const boardFrame = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.98, 1.42), mat.boardFrame);
+        boardFrame.position.set(halfW - 0.1, 1.46, boardZ);
+        group.add(boardFrame);
+
+        const boardBack = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.84, 1.28), mat.boardBack);
+        boardBack.position.set(halfW - 0.105, 1.46, boardZ);
+        group.add(boardBack);
+
+        [
+          { y: 1.60, z: -0.36, h: 0.36, w: 0.27, rotX: 0.05 },
+          { y: 1.54, z: 0.04,  h: 0.44, w: 0.33, rotX: -0.06 },
+          { y: 1.46, z: 0.42,  h: 0.38, w: 0.26, rotX: -0.14 },
+        ].forEach((p) => {
+          const sheet = new THREE.Mesh(new THREE.BoxGeometry(0.02, p.h, p.w), mat.paper);
+          sheet.position.set(halfW - 0.175, p.y, boardZ + p.z);
+          sheet.rotation.x = p.rotX;
+          group.add(sheet);
+        });
+      } else {
+        const lockerBaseZ = -0.45;
+        const lockerCount = 4;
+        const lockerW = 0.56;
+        const lockerH = 1.66;
+        const lockerD = 0.46;
+
+        const lockerUnit = new THREE.Mesh(
+          new THREE.BoxGeometry(lockerD, lockerH, lockerW * lockerCount),
+          mat.lockerBody
+        );
+        lockerUnit.position.set(halfW - lockerD / 2 - 0.06, lockerH / 2, lockerBaseZ);
+        group.add(lockerUnit);
+
+        for (let l = 0; l < lockerCount; l++) {
+          const lz = lockerBaseZ - ((lockerCount - 1) * lockerW) / 2 + l * lockerW;
+          if (l === 2) {
+            const darkVoid = new THREE.Mesh(
+              new THREE.BoxGeometry(0.04, lockerH - 0.1, lockerW - 0.06),
+              mat.lockerDark
+            );
+            darkVoid.position.set(halfW - lockerD - 0.055, lockerH / 2, lz);
+            group.add(darkVoid);
+
+            const ajarPivot = new THREE.Group();
+            ajarPivot.position.set(halfW - lockerD - 0.06, lockerH / 2, lz - lockerW / 2 + 0.02);
+            ajarPivot.rotation.y = -0.58;
+            const ajarDoor = new THREE.Mesh(
+              new THREE.BoxGeometry(0.035, lockerH - 0.06, lockerW - 0.04),
+              mat.lockerTrim
+            );
+            ajarDoor.position.set(0, 0, (lockerW - 0.04) / 2);
+            ajarPivot.add(ajarDoor);
+            group.add(ajarPivot);
+          } else {
+            const seam = new THREE.Mesh(new THREE.BoxGeometry(0.025, lockerH - 0.04, 0.03), mat.lockerSlot);
+            seam.position.set(halfW - lockerD - 0.065, lockerH / 2, lz + lockerW / 2);
+            group.add(seam);
+          }
+        }
+
+        const hydZ = 1.25;
+        const hydrant = new THREE.Mesh(new THREE.BoxGeometry(0.24, 1.18, 0.66), mat.hydrant);
+        hydrant.position.set(halfW - 0.16, 0.94, hydZ);
+        group.add(hydrant);
+
+        const bucket = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.12, 0.3, 10), mat.bucket);
+        bucket.position.set(halfW - 0.32, 0.15, 1.85);
+        group.add(bucket);
+      }
+
+      return group;
+    }
+
+    for (let i = 0; i < SEG_COUNT; i++) {
+      envScene.add(createCorridorSegment(SEG_LEN - i * SEG_LEN, i));
+    }
+
+    const exitBox = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.25, 0.08), mat.exitSign);
+    exitBox.position.set(0, 2.66, -15.0);
+    envScene.add(exitBox);
+
+    // 浮遊胞子・ホコリ粒子
+    const DUST_COUNT = 220;
+    const dustPositions = new Float32Array(DUST_COUNT * 3);
+    const dustSeeds = new Float32Array(DUST_COUNT);
+    for (let i = 0; i < DUST_COUNT; i++) {
+      dustPositions[i * 3 + 0] = (Math.random() - 0.5) * 2.7;
+      dustPositions[i * 3 + 1] = 0.2 + Math.random() * 2.6;
+      dustPositions[i * 3 + 2] = -Math.random() * 14.5;
+      dustSeeds[i] = Math.random() * Math.PI * 2;
+    }
+    const dustGeo = new THREE.BufferGeometry();
+    dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPositions, 3));
+    envScene.add(new THREE.Points(
+      dustGeo,
+      new THREE.PointsMaterial({ color: 0xe6e6e6, size: 0.03, sizeAttenuation: true })
+    ));
+
+    // =========================================================
+    // 4. シーン2：超繊細2Dビット番人（疑似レリーフ＋懐中電灯反応）
+    // =========================================================
+    const guardianScene = new THREE.Scene();
+    guardianScene.background = null;
+
+    const defaultG = makeDefaultGuardianTex();
+    let isCustomImg = false;
+
+    const guardianShaderMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: true,
+      side: THREE.DoubleSide,
+      uniforms: {
+        tMap:         { value: defaultG.tex },
+        uTexSize:     { value: new THREE.Vector2(512, 680) },
+        uTorchPos:    { value: new THREE.Vector3() },
+        uTorchDir:    { value: new THREE.Vector3(0, 0, -1) },
+        uFlashPower:  { value: 1.0 },
+        uCeilPos:     { value: new THREE.Vector3(0, 2.75, -5.0) },
+        uCeilPower:   { value: 0.0 },
+        uSteppedTime: { value: 0.0 },
+      },
+      vertexShader: `
+        varying vec2 vUv;
+        varying vec3 vWorldPos;
+        void main() {
+          vUv = uv;
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldPos = wp.xyz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: `
+        precision highp float;
+
+        uniform sampler2D tMap;
+        uniform vec2 uTexSize;
+        uniform vec3 uTorchPos;
+        uniform vec3 uTorchDir;
+        uniform float uFlashPower;
+        uniform vec3 uCeilPos;
+        uniform float uCeilPower;
+        uniform float uSteppedTime;
+
+        varying vec2 vUv;
+        varying vec3 vWorldPos;
+
+        float luma(vec3 c) {
+          return dot(c, vec3(0.299, 0.587, 0.114));
+        }
+
+        void main() {
+          // 7fpsコマ送りで、下側（垂れた髪・指先）だけ不気味にかすかにうねる
+          float lowerMask = smoothstep(0.55, 0.05, vUv.y);
+          vec2 uv = vUv;
+          uv.x += sin(vUv.y * 20.0 + uSteppedTime * 5.2) * 0.0045 * lowerMask;
+          uv.y += cos(vUv.x * 16.0 + uSteppedTime * 4.0) * 0.0025 * lowerMask;
+
+          vec4 tex = texture2D(tMap, uv);
+          if (tex.a < 0.35) discard;
+
+          vec2 px = 1.0 / uTexSize;
+          float cC = luma(tex.rgb);
+          float cL = luma(texture2D(tMap, uv - vec2(px.x, 0.0)).rgb);
+          float cR = luma(texture2D(tMap, uv + vec2(px.x, 0.0)).rgb);
+          float cD = luma(texture2D(tMap, uv - vec2(0.0, px.y)).rgb);
+          float cU = luma(texture2D(tMap, uv + vec2(0.0, px.y)).rgb);
+
+          // 局所コントラスト（歯・肋骨・髪の細かい線を潰さず抽出）
+          float blur = (cL + cR + cD + cU) * 0.25;
+          float detail = cC - blur;
+
+          // イラストの明暗勾配から疑似3D法線（レリーフ凹凸）を算出
+          vec3 pseudoN = normalize(vec3((cL - cR) * 4.2, (cD - cU) * 4.2, 1.0));
+
+          // ① 懐中電灯からの2層スポットライティング
+          vec3 toFrag = vWorldPos - uTorchPos;
+          float dist = length(toFrag);
+          vec3 L = normalize(-toFrag); // 番人からライトへの方向
+
+          float cosAngle = dot(normalize(toFrag), normalize(uTorchDir));
+          float spotCore = smoothstep(0.90, 0.965, cosAngle);
+          float spotSpill = smoothstep(0.68, 0.91, cosAngle) * 0.38;
+          float atten = 1.0 / (1.0 + dist * dist * 0.085);
+
+          float ndotl = max(0.0, dot(pseudoN, normalize(vec3(L.x, L.y, abs(L.z) + 0.35))));
+          float spec = pow(max(0.0, dot(pseudoN, normalize(vec3(L.x, L.y, 1.2)))), 14.0) * 0.45;
+
+          float flashLight = (spotCore + spotSpill) * atten * (0.35 + 0.85 * ndotl + spec) * uFlashPower;
+
+          // ② 天井蛍光灯のたまのチカチカ
+          vec3 toCeil = uCeilPos - vWorldPos;
+          float cDist = length(toCeil);
+          float ceilLight = (uCeilPower * 1.15) / (1.0 + cDist * cDist * 0.16);
+
+          // ③ 距離フォグ（遠すぎると完全な漆黒へ溶ける）
+          float fog = clamp(1.0 - (dist - 1.5) / 14.0, 0.0, 1.0);
+
+          float totalLight = (0.025 + flashLight * 1.65 + ceilLight) * fog;
+
+          // 最終輝度：元の繊細な階調＋局所エッジ強調（R:輝度 / G:エッジ詳細 / B:元の高輝度ハイライト）
+          float litLuma = clamp((cC * 0.92 + detail * 1.65) * totalLight, 0.0, 1.0);
+          float edgeBoost = clamp(abs(detail) * 3.5 * totalLight, 0.0, 1.0);
+
+          gl_FragColor = vec4(litLuma, edgeBoost, cC, 1.0);
+        }
+      `,
+    });
+
+    const GUARDIAN_H = 1.92;
+    const guardianPlane = new THREE.Mesh(
+      new THREE.PlaneGeometry(GUARDIAN_H * defaultG.aspect, GUARDIAN_H),
+      guardianShaderMat
+    );
+    guardianScene.add(guardianPlane);
+
+    function applyGuardianTexture(tex, aspect, w, h) {
+      guardianShaderMat.uniforms.tMap.value = tex;
+      guardianShaderMat.uniforms.uTexSize.value.set(w, h);
+      guardianPlane.geometry.dispose();
+      guardianPlane.geometry = new THREE.PlaneGeometry(GUARDIAN_H * aspect, GUARDIAN_H);
+    }
+
+    // 画像URLから番人イラストを読み込む（自動読込・ローカル選択の共通経路）
+    function loadGuardianImageFromUrl(url, revokeAfter) {
+      const img = new Image();
+      img.onload = () => {
+        const res = extractForegroundTexture(img);
+        applyGuardianTexture(res.tex, res.aspect, res.tex.image.width, res.tex.image.height);
+        isCustomImg = true;
+        if (revokeAfter) URL.revokeObjectURL(url);
+        updateHud();
+      };
+      img.onerror = () => {
+        if (revokeAfter) URL.revokeObjectURL(url);
+        infoText.textContent = '画像読込エラー';
+      };
+      img.src = url;
+    }
+
+    // ローカル画像読み込み
+    btnImg.addEventListener('click', (e) => {
+      e.stopPropagation();
+      imgInput.click();
+    });
+
+    imgInput.addEventListener('change', (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      loadGuardianImageFromUrl(URL.createObjectURL(file), true);
+    });
+
+    // 初期表示：リポジトリ内の番人イラストを自動読込（失敗時は仮絵のまま）
+    loadGuardianImageFromUrl('assets/entities/stage01_guardian_illustration.jpg', false);
+
+    // =========================================================
+    // 5. 最終合成シェーダー（全画面 完全2色 #000000 / #A00D0D）
+    // =========================================================
+    const postScene = new THREE.Scene();
+    const postCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+
+    const compositeMaterial = new THREE.ShaderMaterial({
+      uniforms: {
+        tEnv:           { value: envTarget.texture },
+        tEnvDepth:      { value: envTarget.depthTexture },
+        tGuardian:      { value: guardianTarget.texture },
+        tGuardianDepth: { value: guardianTarget.depthTexture },
+        uResolution:    { value: new THREE.Vector2(RENDER_W, RENDER_H) },
+        uNear:          { value: CAM_NEAR },
+        uFar:           { value: CAM_FAR },
+        uTime:          { value: 0.0 },
+      },
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = vec4(position.xy, 0.0, 1.0);
+        }
+      `,
+      fragmentShader: `
+        precision highp float;
+
+        uniform sampler2D tEnv;
+        uniform sampler2D tEnvDepth;
+        uniform sampler2D tGuardian;
+        uniform sampler2D tGuardianDepth;
+        uniform vec2 uResolution;
+        uniform float uNear;
+        uniform float uFar;
+        uniform float uTime;
+
+        varying vec2 vUv;
+
+        float bayer2(vec2 p) {
+          vec2 m = floor(mod(p, 2.0));
+          if (m.y < 0.5) return (m.x < 0.5) ? 0.0 : 2.0;
+          return (m.x < 0.5) ? 3.0 : 1.0;
+        }
+
+        float bayer8x8(vec2 p) {
+          float b0 = bayer2(p);
+          float b1 = bayer2(floor(p * 0.5));
+          float b2 = bayer2(floor(p * 0.25));
+          return (16.0 * b0 + 4.0 * b1 + b2) / 64.0;
+        }
+
+        float hash(vec2 p) {
+          return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+        }
+
+        float linearizeDepth(float z) {
+          float ndc = z * 2.0 - 1.0;
+          return (2.0 * uNear * uFar) / (uFar + uNear - ndc * (uFar - uNear));
+        }
+
+        float getEnvDepth(vec2 uv) {
+          return linearizeDepth(texture2D(tEnvDepth, uv).x);
+        }
+
+        float getEnvLuma(vec2 uv) {
+          return dot(texture2D(tEnv, uv).rgb, vec3(0.299, 0.587, 0.114));
+        }
+
+        void main() {
+          vec2 texel = 1.0 / uResolution;
+          float dEnv = getEnvDepth(vUv);
+
+          vec4 gSample = texture2D(tGuardian, vUv);
+          float dGuard = linearizeDepth(texture2D(tGuardianDepth, vUv).x);
+
+          vec3 crimson = vec3(160.0 / 255.0, 13.0 / 255.0, 13.0 / 255.0);
+          float threshold = bayer8x8(gl_FragCoord.xy);
+
+          // 番人が手前にある場合：超繊細1-bit（完全2色のまま細部の線を極限まで残す）
+          if (gSample.a > 0.5 && dGuard < dEnv + 0.02) {
+            float gLuma = gSample.r;
+            float gEdge = gSample.g;
+
+            // わずかなガンマ補正で中間調のディテールを引き出す
+            float shaped = pow(clamp(gLuma, 0.0, 1.0), 0.85);
+            float bit = step(threshold + 0.012, shaped);
+
+            // 細かい輪郭（歯・肋骨・指の線）がディザに飲まれないようエッジを保護
+            if (gEdge > 0.18 && gLuma > 0.04) {
+              bit = (shaped > 0.48) ? 1.0 : 0.0;
+            }
+
+            gl_FragColor = vec4(mix(vec3(0.0), crimson, bit), 1.0);
+            return;
+          }
+
+          // 廊下側：完全2色（#000000 / #A00D0D）8x8ディザ＋深度輪郭線
+          float luma = getEnvLuma(vUv);
+          float grain = (hash(gl_FragCoord.xy + floor(uTime * 10.0)) - 0.5) * 0.026;
+          float bit = step(threshold + 0.015, luma + grain);
+
+          if (luma > 0.045) {
+            float dR = getEnvDepth(vUv + vec2(texel.x, 0.0));
+            float dL = getEnvDepth(vUv - vec2(texel.x, 0.0));
+            float dU = getEnvDepth(vUv + vec2(0.0, texel.y));
+            float dD = getEnvDepth(vUv - vec2(0.0, texel.y));
+
+            float depthDiff = max(
+              max(abs(dEnv - dR), abs(dEnv - dL)),
+              max(abs(dEnv - dU), abs(dEnv - dD))
+            );
+            float distFade = clamp(1.0 - (dEnv / 17.0), 0.0, 1.0);
+            float depthEdge = step(0.11 + dEnv * 0.028, depthDiff) * distFade;
+
+            float lR = getEnvLuma(vUv + vec2(texel.x, 0.0));
+            float lD = getEnvLuma(vUv - vec2(0.0, texel.y));
+            float lumaDiff = max(abs(luma - lR), abs(luma - lD));
+            float lumaEdge = step(0.085, lumaDiff) * distFade;
+
+            if (max(depthEdge, lumaEdge) > 0.5 && dEnv < 16.5) {
+              bit = (luma > 0.44) ? 0.0 : 1.0;
+            }
+          }
+
+          gl_FragColor = vec4(mix(vec3(0.0), crimson, bit), 1.0);
+        }
+      `,
+    });
+
+    postScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), compositeMaterial));
+
+    // =========================================================
+    // 6. 操作＆テスト制御
+    // =========================================================
+    let isPressing = false;
+    let pressHoldMs = 0;
+    const HOLD_THRESHOLD_MS = 160;
+    let lastPointerX = 0;
+    let lastPointerY = 0;
+
+    let walkDist = 0;
+    let targetYaw = 0;
+    let targetPitch = 0.08;
+    let camYaw = 0;
+    let camPitch = 0.08;
+    let torchYaw = 0;
+    let torchPitch = 0.08;
+
+    const distPresets = [
+      { label: '遠', z: 7.0 },
+      { label: '中', z: 3.4 },
+      { label: '至近', z: 1.75 },
+    ];
+    let distIdx = 1;
+    let lightUnstable = false;
+
+    let flashFlickerTimer = 0;
+    let flashPower = 1.0;
+
+    // 天井蛍光灯の「たまのチカチカ」用タイマー
+    let ceilCooldown = 2.6;
+    let ceilBurstLeft = 0;
+    let ceilPower = 0;
+
+    // 7fps コマ送り用
+    let stepAccum = 0;
+    let steppedTime = 0;
+    const STEP_DT = 1 / 7;
+
+    function updateHud() {
+      btnDist.textContent = `距離: ${distPresets[distIdx].label}`;
+      btnLight.textContent = lightUnstable ? 'ライト: 不安定' : 'ライト: 安定';
+      infoText.textContent = `番人: ${isCustomImg ? '読込画像' : '1-bit仮絵'} (${distPresets[distIdx].label})`;
+    }
+
+    canvas.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      isPressing = true;
+      pressHoldMs = 0;
+      lastPointerX = e.clientX;
+      lastPointerY = e.clientY;
+    });
+
+    window.addEventListener('pointermove', (e) => {
+      if (!isPressing) return;
+      const dx = e.clientX - lastPointerX;
+      const dy = e.clientY - lastPointerY;
+      lastPointerX = e.clientX;
+      lastPointerY = e.clientY;
+
+      targetYaw = Math.max(-0.85, Math.min(0.85, targetYaw - dx * 0.0045));
+      targetPitch = Math.max(-0.35, Math.min(0.55, targetPitch - dy * 0.004));
+    });
+
+    const release = () => {
+      isPressing = false;
+      pressHoldMs = 0;
+    };
+    window.addEventListener('pointerup', release);
+    window.addEventListener('pointercancel', release);
+
+    btnDist.addEventListener('click', (e) => {
+      e.stopPropagation();
+      distIdx = (distIdx + 1) % distPresets.length;
+      updateHud();
+    });
+
+    btnLight.addEventListener('click', (e) => {
+      e.stopPropagation();
+      lightUnstable = !lightUnstable;
+      updateHud();
+    });
+
+    updateHud();
+
+    // =========================================================
+    // 7. メインループ
+    // =========================================================
+    let lastTime = performance.now();
+
+    function animate(now) {
+      const dt = Math.min(0.05, (now - lastTime) / 1000);
+      lastTime = now;
+      const timeSec = now * 0.001;
+
+      let isMoving = false;
+      if (isPressing) {
+        pressHoldMs += dt * 1000;
+        if (pressHoldMs >= HOLD_THRESHOLD_MS) {
+          isMoving = true;
+          walkDist += 2.1 * dt;
+        }
+      }
+
+      const camLerp = Math.min(1, dt * 8.0);
+      camYaw += (targetYaw - camYaw) * camLerp;
+      camPitch += (targetPitch - camPitch) * camLerp;
+
+      const torchLerp = Math.min(1, dt * 4.0);
+      torchYaw += (targetYaw - torchYaw) * torchLerp;
+      torchPitch += (targetPitch - torchPitch) * torchLerp;
+
+      const bobY = isMoving ? Math.sin(walkDist * 4.4) * 0.04 : Math.sin(timeSec * 1.4) * 0.006;
+      const bobX = isMoving ? Math.cos(walkDist * 2.2) * 0.016 : 0;
+
+      const loopSpan = SEG_LEN * 2;
+      const loopZ = -(walkDist % loopSpan);
+
+      camera.position.set(bobX, 1.52 + bobY, loopZ);
+      camera.rotation.order = 'YXZ';
+      camera.rotation.set(camPitch, camYaw, 0);
+
+      // 懐中電灯の位置・向き
+      const handSwingX = isMoving ? Math.cos(walkDist * 2.2) * 0.05 : Math.sin(timeSec * 1.3) * 0.01;
+      const handSwingY = isMoving ? Math.abs(Math.sin(walkDist * 2.2)) * -0.04 : Math.cos(timeSec * 1.1) * 0.008;
+
+      const localTorchOffset = new THREE.Vector3(0.22 + handSwingX, -0.24 + handSwingY, -0.34);
+      localTorchOffset.applyEuler(camera.rotation);
+      const torchPos = camera.position.clone().add(localTorchOffset);
+
+      const aimSwayX = isMoving ? Math.cos(walkDist * 2.2) * 0.35 : Math.sin(timeSec * 1.2) * 0.18;
+      const aimSwayY = isMoving ? Math.sin(walkDist * 4.4) * 0.2 : Math.cos(timeSec * 0.9) * 0.12;
+      const aimDist = 6.5;
+      const aimPoint = new THREE.Vector3(
+        camera.position.x - Math.sin(torchYaw) * aimDist + aimSwayX,
+        camera.position.y - 0.08 + Math.sin(torchPitch) * aimDist * 0.9 + aimSwayY,
+        camera.position.z - Math.cos(torchYaw) * aimDist
+      );
+
+      torchRig.position.copy(torchPos);
+      torchRig.lookAt(aimPoint);
+
+      spotCore.position.copy(torchPos);
+      spotSpill.position.copy(torchPos);
+      spotTarget.position.copy(aimPoint);
+
+      // 懐中電灯の安定／不安定
+      if (lightUnstable) {
+        flashFlickerTimer -= dt;
+        if (flashFlickerTimer <= 0) {
+          const r = Math.random();
+          if (r < 0.18) {
+            flashPower = 0.03;
+            flashFlickerTimer = 0.05 + Math.random() * 0.13;
+          } else if (r < 0.45) {
+            flashPower = 0.35 + Math.random() * 0.45;
+            flashFlickerTimer = 0.04 + Math.random() * 0.08;
+          } else {
+            flashPower = 1.0;
+            flashFlickerTimer = 0.4 + Math.random() * 1.1;
+          }
+        }
+      } else {
+        flashPower = 1.0 + Math.sin(timeSec * 9.0) * 0.015;
+      }
+
+      spotCore.intensity = 8.5 * flashPower;
+      spotSpill.intensity = 2.2 * flashPower;
+      beamConeMat.opacity = 0.055 * flashPower;
+      torchRimMat.color.setScalar(0.85 * flashPower);
+
+      // 天井蛍光灯のたまのチカチカ
+      if (ceilBurstLeft > 0) {
+        ceilBurstLeft -= dt;
+        ceilPower = Math.random() > 0.42 ? (0.4 + Math.random() * 0.6) : 0.0;
+      } else {
+        ceilPower = 0.0;
+        ceilCooldown -= dt;
+        if (ceilCooldown <= 0) {
+          ceilBurstLeft = 0.25 + Math.random() * 0.45;
+          ceilCooldown = 3.2 + Math.random() * 4.5;
+        }
+      }
+      const ceilZ = loopZ - 5.2;
+      ceilFlickerEnv.position.set(0, 2.75, ceilZ);
+      ceilFlickerEnv.intensity = 2.4 * ceilPower;
+      const tv = Math.floor(45 + 210 * ceilPower);
+      mat.tubeFlicker.color.setRGB(tv / 255, tv / 255, tv / 255);
+
+      // 7fps コマ送りで番人の位置・うねりを更新
+      stepAccum += dt;
+      if (stepAccum >= STEP_DT) {
+        steppedTime += stepAccum;
+        stepAccum = 0;
+        guardianShaderMat.uniforms.uSteppedTime.value = steppedTime;
+      }
+
+      const gSwayX = Math.sin(steppedTime * 1.6) * 0.04;
+      const gSwayY = Math.cos(steppedTime * 2.1) * 0.025;
+      guardianPlane.position.set(gSwayX, 2.96 - GUARDIAN_H * 0.5 + gSwayY, loopZ - distPresets[distIdx].z);
+      guardianPlane.rotation.z = Math.sin(steppedTime * 1.9) * 0.035;
+
+      // 懐中電灯＆蛍光灯パラメータを番人シェーダーへ渡す
+      const torchDir = aimPoint.clone().sub(torchPos).normalize();
+      guardianShaderMat.uniforms.uTorchPos.value.copy(torchPos);
+      guardianShaderMat.uniforms.uTorchDir.value.copy(torchDir);
+      guardianShaderMat.uniforms.uFlashPower.value = flashPower;
+      guardianShaderMat.uniforms.uCeilPos.value.set(0, 2.75, ceilZ);
+      guardianShaderMat.uniforms.uCeilPower.value = ceilPower;
+
+      exitBox.visible = Math.floor(now / 1100) % 3 !== 0;
+      exitBox.position.z = loopZ - 14.8;
+
+      // 浮遊胞子
+      const posAttr = dustGeo.attributes.position;
+      for (let i = 0; i < DUST_COUNT; i++) {
+        const seed = dustSeeds[i];
+        let x = posAttr.getX(i) + Math.sin(timeSec * 0.9 + seed) * 0.002;
+        let y = posAttr.getY(i) + Math.cos(timeSec * 0.7 + seed) * 0.001 - 0.0014;
+        let z = posAttr.getZ(i);
+        if (y < 0.15) y = 2.75;
+        if (y > 2.85) y = 0.25;
+        if (z > loopZ + 0.5) z -= 14.5;
+        if (z < loopZ - 14.0) z += 14.5;
+        posAttr.setXYZ(i, x, y, z);
+      }
+      posAttr.needsUpdate = true;
+
+      compositeMaterial.uniforms.uTime.value = timeSec;
+      stateText.textContent = isMoving ? 'WALKING' : 'STAND';
+
+      // パス1：3D廊下
+      renderer.setRenderTarget(envTarget);
+      renderer.setClearColor(0x000000, 1);
+      renderer.clear(true, true, false);
+      renderer.render(envScene, camera);
+
+      // パス2：超繊細2Dビット番人（透明背景）
+      renderer.setRenderTarget(guardianTarget);
+      renderer.setClearColor(0x000000, 0);
+      renderer.clear(true, true, false);
+      renderer.render(guardianScene, camera);
+
+      // パス3：深度比較で完全2色（#000000 / #A00D0D）合成
+      renderer.setRenderTarget(null);
+      renderer.setClearColor(0x000000, 1);
+      renderer.clear(true, false, false);
+      renderer.render(postScene, postCamera);
+
+      requestAnimationFrame(animate);
+    }
+
+    requestAnimationFrame(animate);
+  </script>
+</body>
+</html>
