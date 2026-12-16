@@ -1,0 +1,1883 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>DEADMAN - STAGE 01 PROTO</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-user-select: none;
+      user-select: none;
+      -webkit-touch-callout: none;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: #000000;
+      color: #A00D0D;
+      font-family: "MS Gothic", "Courier New", monospace;
+      overflow: hidden;
+      touch-action: none;
+    }
+
+    #wrap {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #000000;
+    }
+
+    /* 9:16 縦画面固定 */
+    #frame {
+      position: relative;
+      height: 100vh;
+      height: 100dvh;
+      max-width: 100vw;
+      aspect-ratio: 9 / 16;
+      background: #000000;
+      border: 1px solid #A00D0D;
+      overflow: hidden;
+    }
+
+    @media (max-aspect-ratio: 9 / 16) {
+      #frame {
+        width: 100vw;
+        height: auto;
+      }
+    }
+
+    #gl-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+    }
+
+    #hud-top {
+      position: absolute;
+      top: 8px;
+      left: 8px;
+      right: 8px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      pointer-events: none;
+    }
+
+    .hud-tag {
+      background: #000000;
+      border: 1px solid #A00D0D;
+      padding: 2px 6px;
+      white-space: nowrap;
+    }
+
+    #btn-img {
+      pointer-events: auto;
+      background: #000000;
+      color: #A00D0D;
+      border: 1px solid #A00D0D;
+      padding: 2px 7px;
+      font-family: inherit;
+      font-size: 11px;
+      cursor: pointer;
+    }
+
+    #btn-img:active {
+      background: #A00D0D;
+      color: #000000;
+    }
+
+    /* 危険度バー（細く控えめに） */
+    #danger-bar-wrap {
+      position: absolute;
+      top: 34px;
+      left: 8px;
+      right: 8px;
+      height: 5px;
+      background: #000000;
+      border: 1px solid #A00D0D;
+      pointer-events: none;
+    }
+
+    #danger-bar {
+      width: 0%;
+      height: 100%;
+      background: #A00D0D;
+    }
+
+    #hud-bottom {
+      position: absolute;
+      bottom: 10px;
+      left: 8px;
+      right: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      pointer-events: none;
+    }
+
+    #status-msg {
+      font-size: 11px;
+      text-align: center;
+      background: #000000;
+      border: 1px solid #A00D0D;
+      padding: 4px 6px;
+    }
+
+    /* 悪夢の連鎖／脱出オーバーレイ */
+    #overlay {
+      position: absolute;
+      inset: 0;
+      background: #000000;
+      color: #A00D0D;
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 24px;
+      gap: 14px;
+      z-index: 10;
+    }
+
+    #overlay.show {
+      display: flex;
+    }
+
+    #overlay-title {
+      font-size: 22px;
+      letter-spacing: 3px;
+      border-top: 1px solid #A00D0D;
+      border-bottom: 1px solid #A00D0D;
+      padding: 8px 16px;
+    }
+
+    #overlay-sub {
+      font-size: 13px;
+      line-height: 1.7;
+    }
+
+    #overlay-btn {
+      margin-top: 12px;
+      background: #000000;
+      color: #A00D0D;
+      border: 1px solid #A00D0D;
+      padding: 10px 22px;
+      font-family: inherit;
+      font-size: 12px;
+      cursor: pointer;
+    }
+
+    #overlay-btn:active {
+      background: #A00D0D;
+      color: #000000;
+    }
+
+    #img-input {
+      display: none;
+    }
+  </style>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.160.0/build/three.module.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="wrap">
+    <div id="frame">
+      <canvas id="gl-canvas"></canvas>
+
+      <div id="hud-top">
+        <span id="state-text" class="hud-tag">ST01 // 0/45m</span>
+        <span id="danger-text" class="hud-tag">危険度: 0</span>
+        <button id="btn-img">画像</button>
+      </div>
+
+      <div id="danger-bar-wrap">
+        <div id="danger-bar"></div>
+      </div>
+
+      <div id="hud-bottom">
+        <div id="status-msg">長押し：前進＆指ずらしで照らす ／ 離す：静止</div>
+      </div>
+
+      <div id="overlay">
+        <div id="overlay-title">DEADMAN</div>
+        <div id="overlay-sub"></div>
+        <button id="overlay-btn">目を開ける（再挑戦）</button>
+      </div>
+
+      <input id="img-input" type="file" accept="image/*" />
+    </div>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+
+    // =========================================================
+    // 1. レンダラー＆2パス用レンダーターゲット
+    // =========================================================
+    const RENDER_W = 480;
+    const RENDER_H = 854;
+    const CAM_NEAR = 0.08;
+    const CAM_FAR = 26.0;
+
+    const canvas = document.getElementById('gl-canvas');
+    const stateText = document.getElementById('state-text');
+    const dangerText = document.getElementById('danger-text');
+    const dangerBar = document.getElementById('danger-bar');
+    const statusMsg = document.getElementById('status-msg');
+    const btnImg = document.getElementById('btn-img');
+    const imgInput = document.getElementById('img-input');
+    const overlay = document.getElementById('overlay');
+    const overlayTitle = document.getElementById('overlay-title');
+    const overlaySub = document.getElementById('overlay-sub');
+    const overlayBtn = document.getElementById('overlay-btn');
+
+    const renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: false,
+      powerPreference: 'high-performance',
+    });
+    renderer.setPixelRatio(1);
+    renderer.setSize(RENDER_W, RENDER_H, false);
+    renderer.autoClear = false;
+
+    function createTargetWithDepth() {
+      const depthTex = new THREE.DepthTexture(RENDER_W, RENDER_H);
+      depthTex.type = THREE.UnsignedIntType;
+      depthTex.minFilter = THREE.NearestFilter;
+      depthTex.magFilter = THREE.NearestFilter;
+
+      return new THREE.WebGLRenderTarget(RENDER_W, RENDER_H, {
+        minFilter: THREE.NearestFilter,
+        magFilter: THREE.NearestFilter,
+        depthBuffer: true,
+        depthTexture: depthTex,
+      });
+    }
+
+    const envTarget = createTargetWithDepth();
+    const guardianTarget = createTargetWithDepth();
+
+    // =========================================================
+    // 2. プロシージャル・テクスチャ生成
+    // =========================================================
+    function makeCanvasTex(w, h, drawFn, repeatX = 1, repeatY = 1) {
+      const c = document.createElement('canvas');
+      c.width = w;
+      c.height = h;
+      const g = c.getContext('2d');
+      drawFn(g, w, h);
+      const tex = new THREE.CanvasTexture(c);
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(repeatX, repeatY);
+      tex.minFilter = THREE.LinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      tex.generateMipmaps = false;
+      return tex;
+    }
+
+    const texFloor = makeCanvasTex(256, 256, (g, w, h) => {
+      g.fillStyle = '#5a5a5a';
+      g.fillRect(0, 0, w, h);
+      const step = 64;
+      for (let y = 0; y < h; y += step) {
+        for (let x = 0; x < w; x += step) {
+          const v = 76 + ((x * 7 + y * 13) % 24);
+          g.fillStyle = `rgb(${v},${v},${v})`;
+          g.fillRect(x + 1, y + 1, step - 2, step - 2);
+        }
+      }
+      for (let i = 0; i < 450; i++) {
+        const v = Math.random() > 0.5 ? 125 : 38;
+        g.fillStyle = `rgba(${v},${v},${v},0.22)`;
+        g.fillRect(Math.random() * w, Math.random() * h, 2 + Math.random() * 8, 2);
+      }
+      g.strokeStyle = '#1f1f1f';
+      g.lineWidth = 2;
+      for (let p = 0; p <= w; p += step) {
+        g.beginPath(); g.moveTo(p, 0); g.lineTo(p, h); g.stroke();
+        g.beginPath(); g.moveTo(0, p); g.lineTo(w, p); g.stroke();
+      }
+    }, 3, 4);
+
+    const texWall = makeCanvasTex(256, 256, (g, w, h) => {
+      const grad = g.createLinearGradient(0, 0, 0, h);
+      grad.addColorStop(0.0, '#4a4a4a');
+      grad.addColorStop(0.14, '#9c9c9c');
+      grad.addColorStop(0.62, '#929292');
+      grad.addColorStop(0.64, '#333333');
+      grad.addColorStop(0.67, '#6e6e6e');
+      grad.addColorStop(0.92, '#5a5a5a');
+      grad.addColorStop(1.0, '#2e2e2e');
+      g.fillStyle = grad;
+      g.fillRect(0, 0, w, h);
+      for (let i = 0; i < 24; i++) {
+        const x = Math.random() * w;
+        const y = Math.random() * h;
+        const r = 10 + Math.random() * 28;
+        const rg = g.createRadialGradient(x, y, 1, x, y, r);
+        rg.addColorStop(0, 'rgba(20,20,20,0.32)');
+        rg.addColorStop(1, 'rgba(20,20,20,0)');
+        g.fillStyle = rg;
+        g.fillRect(x - r, y - r, r * 2, r * 2);
+      }
+      g.strokeStyle = 'rgba(15,15,15,0.75)';
+      g.lineWidth = 1.5;
+      for (let c = 0; c < 4; c++) {
+        let cx = Math.random() * w;
+        let cy = Math.random() * h * 0.6;
+        g.beginPath();
+        g.moveTo(cx, cy);
+        for (let s = 0; s < 10; s++) {
+          cx += (Math.random() - 0.5) * 14;
+          cy += 5 + Math.random() * 10;
+          g.lineTo(cx, cy);
+        }
+        g.stroke();
+      }
+    }, 2, 1);
+
+    const texWood = makeCanvasTex(256, 256, (g, w, h) => {
+      g.fillStyle = '#6c6c6c';
+      g.fillRect(0, 0, w, h);
+      const plankW = 32;
+      for (let x = 0; x < w; x += plankW) {
+        const base = 86 + ((x * 5) % 24);
+        g.fillStyle = `rgb(${base},${base},${base})`;
+        g.fillRect(x + 2, 0, plankW - 3, h);
+        for (let k = 0; k < 10; k++) {
+          const lx = x + 3 + Math.random() * (plankW - 5);
+          const v = base + (Math.random() > 0.5 ? 20 : -22);
+          g.fillStyle = `rgba(${v},${v},${v},0.4)`;
+          g.fillRect(lx, 0, 1.5, h);
+        }
+        g.fillStyle = '#181818';
+        g.fillRect(x, 0, 2, h);
+      }
+    }, 3, 1);
+
+    const texCeiling = makeCanvasTex(256, 256, (g, w, h) => {
+      g.fillStyle = '#484848';
+      g.fillRect(0, 0, w, h);
+      g.strokeStyle = '#1f1f1f';
+      g.lineWidth = 2;
+      for (let p = 0; p <= 256; p += 64) {
+        g.beginPath(); g.moveTo(p, 0); g.lineTo(p, 256); g.stroke();
+        g.beginPath(); g.moveTo(0, p); g.lineTo(256, p); g.stroke();
+      }
+      g.fillStyle = '#222222';
+      for (let i = 0; i < 700; i++) {
+        g.fillRect(Math.random() * w, Math.random() * h, 1.5, 1.5);
+      }
+    }, 2, 3);
+
+    const texPaper = makeCanvasTex(128, 160, (g, w, h) => {
+      g.fillStyle = '#f2f2f2';
+      g.fillRect(0, 0, w, h);
+      g.strokeStyle = '#222222';
+      g.lineWidth = 4;
+      g.strokeRect(2, 2, w - 4, h - 4);
+      g.fillStyle = '#141414';
+      g.fillRect(14, 16, w - 28, 12);
+      for (let y = 40; y < h - 18; y += 12) {
+        const lineW = (y % 36 === 0) ? w * 0.45 : w - 28 - Math.random() * 14;
+        g.fillStyle = '#2c2c2c';
+        g.fillRect(14, y, lineW, 5);
+      }
+    });
+
+    const texFrostedGlass = makeCanvasTex(128, 256, (g, w, h) => {
+      g.fillStyle = '#121212';
+      g.fillRect(0, 0, w, h);
+      for (let i = 0; i < 280; i++) {
+        const v = 18 + Math.random() * 40;
+        g.fillStyle = `rgba(${v},${v},${v},0.35)`;
+        g.fillRect(Math.random() * w, Math.random() * h, 4, 4);
+      }
+      g.fillStyle = '#d4d4d4';
+      g.fillRect(0, h * 0.5 - 3, w, 6);
+    });
+
+    const texExit = makeCanvasTex(256, 96, (g, w, h) => {
+      g.fillStyle = '#f5f5f5';
+      g.fillRect(0, 0, w, h);
+      g.strokeStyle = '#111111';
+      g.lineWidth = 6;
+      g.strokeRect(4, 4, w - 8, h - 8);
+      g.fillStyle = '#111111';
+      g.beginPath(); g.arc(54, 26, 9, 0, Math.PI * 2); g.fill();
+      g.fillRect(46, 36, 16, 26);
+      g.font = 'bold 46px monospace';
+      g.textAlign = 'left';
+      g.textBaseline = 'middle';
+      g.fillText('EXIT', 102, 52);
+    });
+
+    function makeClassPlateTex(label) {
+      return makeCanvasTex(128, 64, (g, w, h) => {
+        g.fillStyle = '#efefef';
+        g.fillRect(0, 0, w, h);
+        g.strokeStyle = '#111111';
+        g.lineWidth = 5;
+        g.strokeRect(3, 3, w - 6, h - 6);
+        g.fillStyle = '#111111';
+        g.font = 'bold 34px monospace';
+        g.textAlign = 'center';
+        g.textBaseline = 'middle';
+        g.fillText(label, w / 2, h / 2 + 2);
+      });
+    }
+
+    const texHydrant = makeCanvasTex(128, 192, (g, w, h) => {
+      g.fillStyle = '#b8b8b8';
+      g.fillRect(0, 0, w, h);
+      g.strokeStyle = '#181818';
+      g.lineWidth = 6;
+      g.strokeRect(8, 8, w - 16, h - 16);
+      g.fillStyle = '#222222';
+      g.fillRect(24, 24, w - 48, 28);
+      g.fillStyle = '#ececec';
+      g.fillRect(34, 32, w - 68, 12);
+      g.fillStyle = '#222222';
+      for (let x = 24; x < w - 24; x += 14) {
+        g.fillRect(x, 76, 6, 86);
+      }
+    });
+
+    // 仮の超繊細「逆さまの生徒」2Dアート（画像未読込時のデフォルト）
+    function makeDefaultGuardianTex() {
+      const c = document.createElement('canvas');
+      c.width = 512;
+      c.height = 680;
+      const g = c.getContext('2d');
+      g.clearRect(0, 0, c.width, c.height);
+      const cx = 256;
+
+      for (let i = 0; i < 64; i++) {
+        const ox = cx + (Math.random() - 0.5) * 140;
+        const startY = 420 + (Math.random() - 0.5) * 35;
+        const len = 130 + Math.random() * 115;
+        g.strokeStyle = i % 3 === 0 ? '#5c5c5c' : '#262626';
+        g.lineWidth = 1.5 + Math.random() * 2.5;
+        g.beginPath();
+        g.moveTo(ox, startY);
+        g.bezierCurveTo(
+          ox + (Math.random() - 0.5) * 45, startY + len * 0.35,
+          ox + (Math.random() - 0.5) * 55, startY + len * 0.7,
+          ox + (Math.random() - 0.5) * 35, startY + len
+        );
+        g.stroke();
+      }
+
+      g.lineCap = 'round';
+      g.lineJoin = 'round';
+      [-1, 1].forEach((s) => {
+        g.strokeStyle = '#9a9a9a';
+        g.lineWidth = 28;
+        g.beginPath();
+        g.moveTo(cx + s * 42, 165);
+        g.lineTo(cx + s * 135, 115);
+        g.lineTo(cx + s * 78, 35);
+        g.stroke();
+        g.strokeStyle = '#303030';
+        g.lineWidth = 3;
+        g.stroke();
+      });
+
+      g.fillStyle = '#404040';
+      g.beginPath();
+      g.moveTo(cx - 85, 130); g.lineTo(cx + 85, 130);
+      g.lineTo(cx + 62, 225); g.lineTo(cx + 22, 208);
+      g.lineTo(cx, 232); g.lineTo(cx - 28, 210);
+      g.lineTo(cx - 65, 225); g.closePath();
+      g.fill();
+
+      g.fillStyle = '#cfcfcf';
+      for (let y = 215; y <= 335; y += 16) {
+        g.fillRect(cx - 12, y, 24, 11);
+        g.strokeStyle = '#202020';
+        g.lineWidth = 2;
+        g.strokeRect(cx - 12, y, 24, 11);
+      }
+      for (let r = 0; r < 6; r++) {
+        const ry = 250 + r * 16;
+        const rw = 62 - Math.abs(r - 2) * 8;
+        [-1, 1].forEach((s) => {
+          g.strokeStyle = '#e0e0e0';
+          g.lineWidth = 8;
+          g.beginPath();
+          g.moveTo(cx + s * 8, ry);
+          g.quadraticCurveTo(cx + s * rw, ry - 6, cx + s * (rw * 0.72), ry + 14);
+          g.stroke();
+          g.strokeStyle = '#1c1c1c';
+          g.lineWidth = 2;
+          g.stroke();
+        });
+      }
+
+      g.fillStyle = '#484848';
+      g.beginPath();
+      g.moveTo(cx - 90, 330); g.lineTo(cx + 90, 330);
+      g.lineTo(cx + 65, 395); g.lineTo(cx, 375);
+      g.lineTo(cx - 65, 395); g.closePath();
+      g.fill();
+      g.strokeStyle = '#d8d8d8';
+      g.lineWidth = 3;
+      g.beginPath();
+      g.moveTo(cx - 72, 342); g.lineTo(cx, 386); g.lineTo(cx + 72, 342);
+      g.stroke();
+
+      [-1, 1].forEach((s) => {
+        g.strokeStyle = '#b4b4b4';
+        g.lineWidth = 22;
+        g.beginPath();
+        g.moveTo(cx + s * 68, 358);
+        g.lineTo(cx + s * 178, 368);
+        g.lineTo(cx + s * 162, 505);
+        g.stroke();
+        g.strokeStyle = '#222222';
+        g.lineWidth = 2.5;
+        g.stroke();
+
+        const hx = cx + s * 162;
+        const hy = 512;
+        g.fillStyle = '#c4c4c4';
+        g.beginPath(); g.arc(hx, hy, 18, 0, Math.PI * 2); g.fill();
+        for (let f = -2; f <= 2; f++) {
+          const ang = Math.PI / 2 + f * 0.34;
+          const fx1 = hx + Math.cos(ang) * 38;
+          const fy1 = hy + Math.sin(ang) * 44;
+          const fx2 = hx + Math.cos(ang + f * 0.1) * 72;
+          const fy2 = hy + Math.sin(ang) * 86;
+          g.strokeStyle = '#dcdcdc';
+          g.lineWidth = 7;
+          g.beginPath();
+          g.moveTo(hx, hy);
+          g.quadraticCurveTo(fx1, fy1, fx2, fy2);
+          g.stroke();
+          g.strokeStyle = '#181818';
+          g.lineWidth = 2;
+          g.stroke();
+        }
+      });
+
+      const faceY = 445;
+      const headGrad = g.createRadialGradient(cx, faceY, 12, cx, faceY, 70);
+      headGrad.addColorStop(0, '#f0f0f0');
+      headGrad.addColorStop(0.75, '#a8a8a8');
+      headGrad.addColorStop(1, '#363636');
+      g.fillStyle = headGrad;
+      g.beginPath(); g.ellipse(cx, faceY, 54, 66, 0, 0, Math.PI * 2); g.fill();
+      g.strokeStyle = '#141414';
+      g.lineWidth = 3;
+      g.stroke();
+
+      g.fillStyle = '#0c0c0c';
+      g.beginPath(); g.ellipse(cx, faceY - 26, 28, 22, 0, 0, Math.PI * 2); g.fill();
+      g.fillStyle = '#ffffff';
+      for (let t = -4; t <= 4; t++) {
+        const tx = cx + t * 6;
+        g.beginPath(); g.moveTo(tx - 2.5, faceY - 44); g.lineTo(tx, faceY - 31); g.lineTo(tx + 2.5, faceY - 44); g.fill();
+        g.beginPath(); g.moveTo(tx - 2.5, faceY - 8); g.lineTo(tx, faceY - 20); g.lineTo(tx + 2.5, faceY - 8); g.fill();
+      }
+      g.fillStyle = '#161616';
+      g.fillRect(cx - 6, faceY + 2, 4, 8);
+      g.fillRect(cx + 2, faceY + 2, 4, 8);
+
+      [-22, 22].forEach((ex) => {
+        g.fillStyle = '#080808';
+        g.beginPath(); g.ellipse(cx + ex, faceY + 24, 15, 12, 0, 0, Math.PI * 2); g.fill();
+        g.fillStyle = '#ffffff';
+        g.beginPath(); g.arc(cx + ex, faceY + 24, 3.2, 0, Math.PI * 2); g.fill();
+      });
+
+      const tex = new THREE.CanvasTexture(c);
+      tex.minFilter = THREE.LinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      tex.generateMipmaps = false;
+      return { tex, aspect: c.width / c.height };
+    }
+
+    // 外周フラッドフィルでJPG背景を自動透過抜き
+    function extractForegroundTexture(img) {
+      const maxDim = 768;
+      const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+      const w = Math.max(2, Math.round(img.width * scale));
+      const h = Math.max(2, Math.round(img.height * scale));
+
+      const c = document.createElement('canvas');
+      c.width = w;
+      c.height = h;
+      const g = c.getContext('2d', { willReadFrequently: true });
+      g.drawImage(img, 0, 0, w, h);
+
+      const imgData = g.getImageData(0, 0, w, h);
+      const data = imgData.data;
+
+      let hasTransparent = false;
+      for (let i = 3; i < data.length; i += 16) {
+        if (data[i] < 245) { hasTransparent = true; break; }
+      }
+
+      if (!hasTransparent) {
+        const corners = [0, (w - 1) * 4, ((h - 1) * w) * 4, ((h - 1) * w + (w - 1)) * 4];
+        let bgR = 0, bgG = 0, bgB = 0;
+        for (const idx of corners) {
+          bgR += data[idx]; bgG += data[idx + 1]; bgB += data[idx + 2];
+        }
+        bgR /= 4; bgG /= 4; bgB /= 4;
+
+        const visited = new Uint8Array(w * h);
+        const queue = new Int32Array(w * h);
+        let qHead = 0, qTail = 0;
+
+        const pushIfBg = (x, y) => {
+          const p = y * w + x;
+          if (visited[p]) return;
+          const idx = p * 4;
+          const dr = data[idx] - bgR;
+          const dg = data[idx + 1] - bgG;
+          const db = data[idx + 2] - bgB;
+          if (dr * dr + dg * dg + db * db < 26 * 26) {
+            visited[p] = 1;
+            queue[qTail++] = p;
+          }
+        };
+
+        for (let x = 0; x < w; x++) { pushIfBg(x, 0); pushIfBg(x, h - 1); }
+        for (let y = 0; y < h; y++) { pushIfBg(0, y); pushIfBg(w - 1, y); }
+
+        while (qHead < qTail) {
+          const p = queue[qHead++];
+          data[p * 4 + 3] = 0;
+          const x = p % w;
+          const y = (p - x) / w;
+          if (x > 0) pushIfBg(x - 1, y);
+          if (x < w - 1) pushIfBg(x + 1, y);
+          if (y > 0) pushIfBg(x, y - 1);
+          if (y < h - 1) pushIfBg(x, y + 1);
+        }
+        g.putImageData(imgData, 0, 0);
+      }
+
+      const tex = new THREE.CanvasTexture(c);
+      tex.minFilter = THREE.LinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      tex.generateMipmaps = false;
+      return { tex, aspect: w / h };
+    }
+
+    // =========================================================
+    // 3. シーン1：3D廊下＋懐中電灯リグ
+    // =========================================================
+    const envScene = new THREE.Scene();
+    envScene.background = new THREE.Color(0x000000);
+    envScene.fog = new THREE.Fog(0x000000, 1.2, 18.0);
+
+    const camera = new THREE.PerspectiveCamera(62, RENDER_W / RENDER_H, CAM_NEAR, CAM_FAR);
+    camera.position.set(0, 1.52, 0);
+
+    envScene.add(new THREE.AmbientLight(0xffffff, 0.015));
+
+    // 窓下潜伏時に頭上の窓枠シルエットだけうっすら浮かせる月明かり
+    const windowMoonLight = new THREE.PointLight(0xffffff, 0.0, 5.5, 2.0);
+    envScene.add(windowMoonLight);
+
+    const torchRig = new THREE.Group();
+    envScene.add(torchRig);
+
+    const spotTarget = new THREE.Object3D();
+    envScene.add(spotTarget);
+
+    const spotCore = new THREE.SpotLight(0xffffff, 8.5, 22.0, Math.PI / 8.8, 0.32, 1.3);
+    spotCore.target = spotTarget;
+    envScene.add(spotCore);
+
+    const spotSpill = new THREE.SpotLight(0xffffff, 2.2, 14.0, Math.PI / 4.2, 0.72, 1.7);
+    spotSpill.target = spotTarget;
+    envScene.add(spotSpill);
+
+    const ceilFlickerEnv = new THREE.PointLight(0xffffff, 0.0, 11.0, 1.9);
+    envScene.add(ceilFlickerEnv);
+
+    // 懐中電灯シルエット＋光の筋
+    const torchBody = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.026, 0.024, 0.28, 10),
+      new THREE.MeshLambertMaterial({ color: 0x303030 })
+    );
+    torchBody.rotation.x = Math.PI / 2;
+    torchBody.position.set(0, 0, 0.04);
+    torchRig.add(torchBody);
+
+    const torchHead = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.042, 0.028, 0.075, 12),
+      new THREE.MeshLambertMaterial({ color: 0x707070 })
+    );
+    torchHead.rotation.x = Math.PI / 2;
+    torchHead.position.set(0, 0, -0.11);
+    torchRig.add(torchHead);
+
+    const torchRimMat = new THREE.MeshBasicMaterial({ color: 0xd8d8d8 });
+    const torchLensRim = new THREE.Mesh(new THREE.TorusGeometry(0.041, 0.004, 6, 14), torchRimMat);
+    torchLensRim.position.set(0, 0, -0.148);
+    torchRig.add(torchLensRim);
+
+    const beamConeGeo = new THREE.ConeGeometry(0.95, 4.6, 18, 1, true);
+    beamConeGeo.translate(0, -2.3, 0);
+    beamConeGeo.rotateX(Math.PI / 2);
+    const beamConeMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.055,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+    });
+    const beamCone = new THREE.Mesh(beamConeGeo, beamConeMat);
+    beamCone.position.set(0, 0, -0.15);
+    torchRig.add(beamCone);
+
+    const mat = {
+      floor:       new THREE.MeshLambertMaterial({ map: texFloor }),
+      ceiling:     new THREE.MeshLambertMaterial({ map: texCeiling }),
+      wall:        new THREE.MeshLambertMaterial({ map: texWall }),
+      wood:        new THREE.MeshLambertMaterial({ map: texWood }),
+      baseboard:   new THREE.MeshLambertMaterial({ color: 0x1c1c1c }),
+      pillar:      new THREE.MeshLambertMaterial({ map: texWall, color: 0xd0d0d0 }),
+      frame:       new THREE.MeshLambertMaterial({ color: 0xe6e6e6 }),
+      door:        new THREE.MeshLambertMaterial({ map: texWood, color: 0xb8b8b8 }),
+      glassFrost:  new THREE.MeshLambertMaterial({ map: texFrostedGlass }),
+      lockerBody:  new THREE.MeshLambertMaterial({ color: 0x9a9a9a }),
+      lockerTrim:  new THREE.MeshLambertMaterial({ color: 0xd8d8d8 }),
+      lockerDark:  new THREE.MeshBasicMaterial({ color: 0x000000 }),
+      lockerSlot:  new THREE.MeshLambertMaterial({ color: 0x121212 }),
+      boardFrame:  new THREE.MeshLambertMaterial({ color: 0xe0e0e0 }),
+      boardBack:   new THREE.MeshLambertMaterial({ color: 0x2c2c2c }),
+      paper:       new THREE.MeshLambertMaterial({ map: texPaper }),
+      fixtureBase: new THREE.MeshLambertMaterial({ color: 0x585858 }),
+      tubeOff:     new THREE.MeshLambertMaterial({ color: 0x707070 }),
+      tubeFlicker: new THREE.MeshBasicMaterial({ color: 0x404040 }),
+      pipe:        new THREE.MeshLambertMaterial({ color: 0x8e8e8e }),
+      hydrant:     new THREE.MeshLambertMaterial({ map: texHydrant }),
+      bucket:      new THREE.MeshLambertMaterial({ color: 0xb8b8b8 }),
+      outsideBldg: new THREE.MeshBasicMaterial({ color: 0x141414 }),
+      exitSign:    new THREE.MeshBasicMaterial({ map: texExit }),
+    };
+
+    const SEG_LEN = 4.6;
+    const SEG_COUNT = 7;
+
+    function createCorridorSegment(zOffset, index) {
+      const group = new THREE.Group();
+      group.position.z = zOffset;
+      const W = 3.0;
+      const H = 3.0;
+      const halfW = W / 2;
+
+      const floor = new THREE.Mesh(new THREE.PlaneGeometry(W, SEG_LEN), mat.floor);
+      floor.rotation.x = -Math.PI / 2;
+      group.add(floor);
+
+      const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(W, SEG_LEN), mat.ceiling);
+      ceiling.rotation.x = Math.PI / 2;
+      ceiling.position.y = H;
+      group.add(ceiling);
+
+      const bbL = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.14, SEG_LEN), mat.baseboard);
+      bbL.position.set(-halfW + 0.08, 0.07, 0);
+      group.add(bbL);
+
+      const bbR = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.14, SEG_LEN), mat.baseboard);
+      bbR.position.set(halfW - 0.08, 0.07, 0);
+      group.add(bbR);
+
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(W, 0.18, 0.24), mat.pillar);
+      beam.position.set(0, H - 0.09, -SEG_LEN / 2);
+      group.add(beam);
+
+      [-0.7, 0.78].forEach((px) => {
+        const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, SEG_LEN, 6), mat.pipe);
+        pipe.rotation.x = Math.PI / 2;
+        pipe.position.set(px, H - 0.04, 0);
+        group.add(pipe);
+      });
+
+      const fixture = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.05, 1.32), mat.fixtureBase);
+      fixture.position.set(0, H - 0.025, 0);
+      group.add(fixture);
+
+      const tMat = (index % 2 === 0) ? mat.tubeFlicker : mat.tubeOff;
+      [-0.07, 0.07].forEach((tx) => {
+        const tube = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.04, 1.18), tMat);
+        tube.position.set(tx, H - 0.07, 0);
+        group.add(tube);
+      });
+
+      // 左側：窓
+      const leftLower = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.02, SEG_LEN), mat.wood);
+      leftLower.position.set(-halfW, 0.51, 0);
+      group.add(leftLower);
+
+      const leftUpper = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.44, SEG_LEN), mat.wall);
+      leftUpper.position.set(-halfW, H - 0.22, 0);
+      group.add(leftUpper);
+
+      const leftPillar = new THREE.Mesh(new THREE.BoxGeometry(0.24, H, 0.26), mat.pillar);
+      leftPillar.position.set(-halfW + 0.05, H / 2, -SEG_LEN / 2);
+      group.add(leftPillar);
+
+      const sill = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.06, SEG_LEN - 0.26), mat.frame);
+      sill.position.set(-halfW + 0.04, 1.05, 0);
+      group.add(sill);
+
+      const transomBar = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.05, SEG_LEN - 0.26), mat.frame);
+      transomBar.position.set(-halfW, 2.15, 0);
+      group.add(transomBar);
+
+      const midBar = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.04, SEG_LEN - 0.26), mat.frame);
+      midBar.position.set(-halfW, 1.58, 0);
+      group.add(midBar);
+
+      [-1.08, 0.0, 1.08].forEach((mz) => {
+        const mullionV = new THREE.Mesh(new THREE.BoxGeometry(0.07, 1.5, 0.05), mat.frame);
+        mullionV.position.set(-halfW, 1.8, mz);
+        group.add(mullionV);
+      });
+
+      const outsideBldg = new THREE.Mesh(new THREE.BoxGeometry(0.2, 5.2, SEG_LEN), mat.outsideBldg);
+      outsideBldg.position.set(-halfW - 5.4, 1.8, 0);
+      group.add(outsideBldg);
+
+      // 右側：扉・掲示板・ロッカー・消火栓
+      const rightWall = new THREE.Mesh(new THREE.BoxGeometry(0.14, H, SEG_LEN), mat.wall);
+      rightWall.position.set(halfW, H / 2, 0);
+      group.add(rightWall);
+
+      const rightPillar = new THREE.Mesh(new THREE.BoxGeometry(0.28, H, 0.28), mat.pillar);
+      rightPillar.position.set(halfW - 0.08, H / 2, -SEG_LEN / 2);
+      group.add(rightPillar);
+
+      if (index % 2 === 0) {
+        const doorZ = -0.8;
+        const doorFrame = new THREE.Mesh(new THREE.BoxGeometry(0.24, 2.42, 1.58), mat.frame);
+        doorFrame.position.set(halfW - 0.06, 1.21, doorZ);
+        group.add(doorFrame);
+
+        const doorPanel = new THREE.Mesh(new THREE.BoxGeometry(0.26, 2.02, 1.38), mat.door);
+        doorPanel.position.set(halfW - 0.06, 1.03, doorZ);
+        group.add(doorPanel);
+
+        [-0.31, 0.31].forEach((gz) => {
+          const gBorder = new THREE.Mesh(new THREE.BoxGeometry(0.28, 1.0, 0.44), mat.frame);
+          gBorder.position.set(halfW - 0.06, 1.46, doorZ + gz);
+          group.add(gBorder);
+
+          const dGlass = new THREE.Mesh(new THREE.BoxGeometry(0.29, 0.92, 0.36), mat.glassFrost);
+          dGlass.position.set(halfW - 0.06, 1.46, doorZ + gz);
+          group.add(dGlass);
+        });
+
+        const plateMat = new THREE.MeshLambertMaterial({
+          map: makeClassPlateTex(index % 4 === 0 ? '2-A' : '2-B'),
+        });
+        const signPlate = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.17, 0.04), plateMat);
+        signPlate.position.set(halfW - 0.26, 2.38, doorZ + 0.82);
+        group.add(signPlate);
+
+        const boardZ = 1.08;
+        const boardFrame = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.98, 1.42), mat.boardFrame);
+        boardFrame.position.set(halfW - 0.1, 1.46, boardZ);
+        group.add(boardFrame);
+
+        const boardBack = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.84, 1.28), mat.boardBack);
+        boardBack.position.set(halfW - 0.105, 1.46, boardZ);
+        group.add(boardBack);
+
+        [
+          { y: 1.60, z: -0.36, h: 0.36, w: 0.27, rotX: 0.05 },
+          { y: 1.54, z: 0.04,  h: 0.44, w: 0.33, rotX: -0.06 },
+          { y: 1.46, z: 0.42,  h: 0.38, w: 0.26, rotX: -0.14 },
+        ].forEach((p) => {
+          const sheet = new THREE.Mesh(new THREE.BoxGeometry(0.02, p.h, p.w), mat.paper);
+          sheet.position.set(halfW - 0.175, p.y, boardZ + p.z);
+          sheet.rotation.x = p.rotX;
+          group.add(sheet);
+        });
+      } else {
+        const lockerBaseZ = -0.45;
+        const lockerCount = 4;
+        const lockerW = 0.56;
+        const lockerH = 1.66;
+        const lockerD = 0.46;
+
+        const lockerUnit = new THREE.Mesh(
+          new THREE.BoxGeometry(lockerD, lockerH, lockerW * lockerCount),
+          mat.lockerBody
+        );
+        lockerUnit.position.set(halfW - lockerD / 2 - 0.06, lockerH / 2, lockerBaseZ);
+        group.add(lockerUnit);
+
+        for (let l = 0; l < lockerCount; l++) {
+          const lz = lockerBaseZ - ((lockerCount - 1) * lockerW) / 2 + l * lockerW;
+          if (l === 2) {
+            const darkVoid = new THREE.Mesh(
+              new THREE.BoxGeometry(0.04, lockerH - 0.1, lockerW - 0.06),
+              mat.lockerDark
+            );
+            darkVoid.position.set(halfW - lockerD - 0.055, lockerH / 2, lz);
+            group.add(darkVoid);
+
+            const ajarPivot = new THREE.Group();
+            ajarPivot.position.set(halfW - lockerD - 0.06, lockerH / 2, lz - lockerW / 2 + 0.02);
+            ajarPivot.rotation.y = -0.58;
+            const ajarDoor = new THREE.Mesh(
+              new THREE.BoxGeometry(0.035, lockerH - 0.06, lockerW - 0.04),
+              mat.lockerTrim
+            );
+            ajarDoor.position.set(0, 0, (lockerW - 0.04) / 2);
+            ajarPivot.add(ajarDoor);
+            group.add(ajarPivot);
+          } else {
+            const seam = new THREE.Mesh(new THREE.BoxGeometry(0.025, lockerH - 0.04, 0.03), mat.lockerSlot);
+            seam.position.set(halfW - lockerD - 0.065, lockerH / 2, lz + lockerW / 2);
+            group.add(seam);
+          }
+        }
+
+        const hydZ = 1.25;
+        const hydrant = new THREE.Mesh(new THREE.BoxGeometry(0.24, 1.18, 0.66), mat.hydrant);
+        hydrant.position.set(halfW - 0.16, 0.94, hydZ);
+        group.add(hydrant);
+
+        const bucket = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.12, 0.3, 10), mat.bucket);
+        bucket.position.set(halfW - 0.32, 0.15, 1.85);
+        group.add(bucket);
+      }
+
+      return group;
+    }
+
+    for (let i = 0; i < SEG_COUNT; i++) {
+      envScene.add(createCorridorSegment(SEG_LEN - i * SEG_LEN, i));
+    }
+
+    const exitBox = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.25, 0.08), mat.exitSign);
+    exitBox.position.set(0, 2.66, -15.0);
+    envScene.add(exitBox);
+
+    // 浮遊胞子・ホコリ粒子（危険度が高いと停止・逆流する）
+    const DUST_COUNT = 220;
+    const dustPositions = new Float32Array(DUST_COUNT * 3);
+    const dustSeeds = new Float32Array(DUST_COUNT);
+    for (let i = 0; i < DUST_COUNT; i++) {
+      dustPositions[i * 3 + 0] = (Math.random() - 0.5) * 2.7;
+      dustPositions[i * 3 + 1] = 0.2 + Math.random() * 2.6;
+      dustPositions[i * 3 + 2] = -Math.random() * 14.5;
+      dustSeeds[i] = Math.random() * Math.PI * 2;
+    }
+    const dustGeo = new THREE.BufferGeometry();
+    dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPositions, 3));
+    envScene.add(new THREE.Points(
+      dustGeo,
+      new THREE.PointsMaterial({ color: 0xe6e6e6, size: 0.03, sizeAttenuation: true })
+    ));
+
+    // =========================================================
+    // 4. シーン2：超繊細2Dビット番人（部位別メッシュ変形＋這い寄り）
+    // =========================================================
+    const guardianScene = new THREE.Scene();
+    guardianScene.background = null;
+
+    const defaultG = makeDefaultGuardianTex();
+
+    const guardianShaderMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: true,
+      side: THREE.DoubleSide,
+      uniforms: {
+        tMap:         { value: defaultG.tex },
+        uTexSize:     { value: new THREE.Vector2(512, 680) },
+        uTorchPos:    { value: new THREE.Vector3() },
+        uTorchDir:    { value: new THREE.Vector3(0, 0, -1) },
+        uFlashPower:  { value: 1.0 },
+        uCeilPos:     { value: new THREE.Vector3(0, 2.75, -5.0) },
+        uCeilPower:   { value: 0.0 },
+        uSteppedTime: { value: 0.0 },
+        uCrawlPhase:  { value: 0.0 },
+        uSpasm:       { value: 0.0 },
+        uKillBoost:   { value: 0.0 },
+      },
+      vertexShader: `
+        uniform float uSteppedTime;
+        uniform float uCrawlPhase;
+        uniform float uSpasm;
+        uniform float uKillBoost;
+
+        varying vec2 vUv;
+        varying vec3 vWorldPos;
+
+        void main() {
+          vUv = uv;
+          vec3 pos = position;
+
+          // ① 左右の腕が交互に前へ這い出す変形
+          float armMask = smoothstep(0.15, 0.27, abs(uv.x - 0.5))
+                        * smoothstep(0.06, 0.20, uv.y)
+                        * smoothstep(0.72, 0.50, uv.y);
+          float side = (uv.x < 0.5) ? -1.0 : 1.0;
+          float crawlWave = sin(uCrawlPhase + (side > 0.0 ? 3.14159 : 0.0));
+          pos.y += crawlWave * 0.14 * armMask;
+          pos.z += max(0.0, crawlWave) * 0.28 * armMask;
+          pos.x += side * crawlWave * 0.05 * armMask;
+
+          // ② 胴体（肋骨）の荒い呼吸
+          float torsoMask = (1.0 - smoothstep(0.12, 0.24, abs(uv.x - 0.5)))
+                          * smoothstep(0.38, 0.52, uv.y)
+                          * smoothstep(0.84, 0.68, uv.y);
+          pos.z += sin(uSteppedTime * 5.2) * 0.065 * torsoMask;
+
+          // ③ 頭部の不自然な首傾げ＋ライト照射時・捕獲時の高速痙攣
+          float headMask = (1.0 - smoothstep(0.11, 0.22, abs(uv.x - 0.5)))
+                         * smoothstep(0.10, 0.22, uv.y)
+                         * smoothstep(0.46, 0.34, uv.y);
+          float twitch = sin(uSteppedTime * 41.0) * (0.045 * uSpasm + 0.08 * uKillBoost);
+          float randTilt = step(0.74, fract(sin(floor(uSteppedTime * 1.3) * 12.9898) * 43758.5453));
+          float tiltSign = (fract(sin(floor(uSteppedTime * 1.3) * 78.233) * 43758.5453) > 0.5) ? 1.0 : -1.0;
+          pos.x += (twitch + randTilt * tiltSign * 0.085) * headMask;
+          pos.y += cos(uSteppedTime * 33.0) * 0.03 * (uSpasm + uKillBoost) * headMask;
+          pos.z += (abs(twitch) * 0.7 + uKillBoost * 0.14) * headMask;
+
+          // ④ 脚（上側）が天井を蹴るわずかな動き
+          float legMask = smoothstep(0.70, 0.92, uv.y);
+          pos.z += sin(uCrawlPhase * 1.0 + side * 1.5) * 0.09 * legMask;
+
+          vec4 wp = modelMatrix * vec4(pos, 1.0);
+          vWorldPos = wp.xyz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: `
+        precision highp float;
+
+        uniform sampler2D tMap;
+        uniform vec2 uTexSize;
+        uniform vec3 uTorchPos;
+        uniform vec3 uTorchDir;
+        uniform float uFlashPower;
+        uniform vec3 uCeilPos;
+        uniform float uCeilPower;
+        uniform float uSteppedTime;
+        uniform float uKillBoost;
+
+        varying vec2 vUv;
+        varying vec3 vWorldPos;
+
+        float luma(vec3 c) {
+          return dot(c, vec3(0.299, 0.587, 0.114));
+        }
+
+        void main() {
+          // 垂れた髪・指先の微細なうねり
+          float lowerMask = smoothstep(0.50, 0.04, vUv.y);
+          vec2 uv = vUv;
+          uv.x += sin(vUv.y * 20.0 + uSteppedTime * 5.2) * 0.005 * lowerMask;
+          uv.y += cos(vUv.x * 16.0 + uSteppedTime * 4.0) * 0.0025 * lowerMask;
+
+          vec4 tex = texture2D(tMap, uv);
+          if (tex.a < 0.35) discard;
+
+          vec2 px = 1.0 / uTexSize;
+          float cC = luma(tex.rgb);
+          float cL = luma(texture2D(tMap, uv - vec2(px.x, 0.0)).rgb);
+          float cR = luma(texture2D(tMap, uv + vec2(px.x, 0.0)).rgb);
+          float cD = luma(texture2D(tMap, uv - vec2(0.0, px.y)).rgb);
+          float cU = luma(texture2D(tMap, uv + vec2(0.0, px.y)).rgb);
+
+          float blur = (cL + cR + cD + cU) * 0.25;
+          float detail = cC - blur;
+          vec3 pseudoN = normalize(vec3((cL - cR) * 4.2, (cD - cU) * 4.2, 1.0));
+
+          // 懐中電灯の2層スポット
+          vec3 toFrag = vWorldPos - uTorchPos;
+          float dist = length(toFrag);
+          vec3 L = normalize(-toFrag);
+
+          float cosAngle = dot(normalize(toFrag), normalize(uTorchDir));
+          float spotCore = smoothstep(0.89, 0.96, cosAngle);
+          float spotSpill = smoothstep(0.66, 0.90, cosAngle) * 0.42;
+          float atten = 1.0 / (1.0 + dist * dist * 0.08);
+
+          float ndotl = max(0.0, dot(pseudoN, normalize(vec3(L.x, L.y, abs(L.z) + 0.35))));
+          float spec = pow(max(0.0, dot(pseudoN, normalize(vec3(L.x, L.y, 1.2)))), 14.0) * 0.45;
+
+          float flashLight = (spotCore + spotSpill) * atten * (0.35 + 0.85 * ndotl + spec) * uFlashPower;
+
+          // 天井蛍光灯
+          vec3 toCeil = uCeilPos - vWorldPos;
+          float cDist = length(toCeil);
+          float ceilLight = (uCeilPower * 1.25) / (1.0 + cDist * cDist * 0.14);
+
+          float fog = clamp(1.0 - (dist - 1.4) / 14.5, 0.0, 1.0);
+          float totalLight = (0.02 + flashLight * 1.65 + ceilLight + uKillBoost * 1.45) * max(fog, uKillBoost);
+
+          float litLuma = clamp((cC * 0.92 + detail * 1.65) * totalLight, 0.0, 1.0);
+          float edgeBoost = clamp(abs(detail) * 3.6 * totalLight, 0.0, 1.0);
+
+          gl_FragColor = vec4(litLuma, edgeBoost, cC, 1.0);
+        }
+      `,
+    });
+
+    const GUARDIAN_H = 1.92;
+    // 部位別変形のため 24x32 に分割したメッシュを使用
+    const guardianPlane = new THREE.Mesh(
+      new THREE.PlaneGeometry(GUARDIAN_H * defaultG.aspect, GUARDIAN_H, 24, 32),
+      guardianShaderMat
+    );
+    guardianScene.add(guardianPlane);
+
+    function applyGuardianTexture(tex, aspect, w, h) {
+      guardianShaderMat.uniforms.tMap.value = tex;
+      guardianShaderMat.uniforms.uTexSize.value.set(w, h);
+      guardianPlane.geometry.dispose();
+      guardianPlane.geometry = new THREE.PlaneGeometry(GUARDIAN_H * aspect, GUARDIAN_H, 24, 32);
+    }
+
+    function loadGuardianImageFromUrl(url, revokeAfter) {
+      const img = new Image();
+      img.onload = () => {
+        const res = extractForegroundTexture(img);
+        applyGuardianTexture(res.tex, res.aspect, res.tex.image.width, res.tex.image.height);
+        if (revokeAfter) URL.revokeObjectURL(url);
+      };
+      img.onerror = () => {
+        if (revokeAfter) URL.revokeObjectURL(url);
+      };
+      img.src = url;
+    }
+
+    // リポジトリ内の番人イラストを初期表示で自動読込（失敗時は仮絵のまま）
+    loadGuardianImageFromUrl('assets/entities/stage01_guardian_illustration.jpg', false);
+
+    btnImg.addEventListener('click', (e) => {
+      e.stopPropagation();
+      imgInput.click();
+    });
+
+    imgInput.addEventListener('change', (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      loadGuardianImageFromUrl(URL.createObjectURL(file), true);
+    });
+
+    // =========================================================
+    // 5. 最終合成シェーダー（完全2色＋心拍ディザ＋全面赤ノイズ）
+    // =========================================================
+    const postScene = new THREE.Scene();
+    const postCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+
+    const compositeMaterial = new THREE.ShaderMaterial({
+      uniforms: {
+        tEnv:           { value: envTarget.texture },
+        tEnvDepth:      { value: envTarget.depthTexture },
+        tGuardian:      { value: guardianTarget.texture },
+        tGuardianDepth: { value: guardianTarget.depthTexture },
+        uResolution:    { value: new THREE.Vector2(RENDER_W, RENDER_H) },
+        uNear:          { value: CAM_NEAR },
+        uFar:           { value: CAM_FAR },
+        uTime:          { value: 0.0 },
+        uDangerNorm:    { value: 0.0 },
+        uPulseVignette: { value: 0.0 },
+        uRedNoise:      { value: 0.0 },
+        uGlassFlash:    { value: 0.0 },
+      },
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = vec4(position.xy, 0.0, 1.0);
+        }
+      `,
+      fragmentShader: `
+        precision highp float;
+
+        uniform sampler2D tEnv;
+        uniform sampler2D tEnvDepth;
+        uniform sampler2D tGuardian;
+        uniform sampler2D tGuardianDepth;
+        uniform vec2 uResolution;
+        uniform float uNear;
+        uniform float uFar;
+        uniform float uTime;
+        uniform float uDangerNorm;
+        uniform float uPulseVignette;
+        uniform float uRedNoise;
+        uniform float uGlassFlash;
+
+        varying vec2 vUv;
+
+        float bayer2(vec2 p) {
+          vec2 m = floor(mod(p, 2.0));
+          if (m.y < 0.5) return (m.x < 0.5) ? 0.0 : 2.0;
+          return (m.x < 0.5) ? 3.0 : 1.0;
+        }
+
+        float bayer8x8(vec2 p) {
+          float b0 = bayer2(p);
+          float b1 = bayer2(floor(p * 0.5));
+          float b2 = bayer2(floor(p * 0.25));
+          return (16.0 * b0 + 4.0 * b1 + b2) / 64.0;
+        }
+
+        float hash(vec2 p) {
+          return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+        }
+
+        float linearizeDepth(float z) {
+          float ndc = z * 2.0 - 1.0;
+          return (2.0 * uNear * uFar) / (uFar + uNear - ndc * (uFar - uNear));
+        }
+
+        float getEnvDepth(vec2 uv) {
+          return linearizeDepth(texture2D(tEnvDepth, uv).x);
+        }
+
+        float getEnvLuma(vec2 uv) {
+          return dot(texture2D(tEnv, uv).rgb, vec3(0.299, 0.587, 0.114));
+        }
+
+        void main() {
+          vec3 crimson = vec3(160.0 / 255.0, 13.0 / 255.0, 13.0 / 255.0);
+          float threshold = bayer8x8(gl_FragCoord.xy);
+
+          // 捕獲後の全面赤ノイズ（走査線＋激しい砂嵐）
+          if (uRedNoise > 0.01) {
+            float band = hash(vec2(floor(gl_FragCoord.y * 0.25), floor(uTime * 40.0)));
+            float staticN = hash(gl_FragCoord.xy + floor(uTime * 60.0) * 13.7);
+            float scan = step(0.45, fract(gl_FragCoord.y * 0.5));
+            float noiseBit = step(0.32 + (1.0 - uRedNoise) * 0.5, staticN * 0.72 + band * 0.35 * scan);
+            if (uRedNoise > 0.85) {
+              gl_FragColor = vec4(mix(vec3(0.0), crimson, noiseBit), 1.0);
+              return;
+            }
+          }
+
+          vec2 texel = 1.0 / uResolution;
+
+          // 危険度が高いほどわずかに横ズレグリッチが入る
+          vec2 uv = vUv;
+          if (uDangerNorm > 0.55) {
+            float rowSeed = hash(vec2(floor(vUv.y * 90.0), floor(uTime * 18.0)));
+            if (rowSeed > 0.965 - uDangerNorm * 0.04) {
+              uv.x += (rowSeed - 0.95) * 0.45 * uDangerNorm;
+            }
+          }
+
+          float dEnv = getEnvDepth(uv);
+          vec4 gSample = texture2D(tGuardian, uv);
+          float dGuard = linearizeDepth(texture2D(tGuardianDepth, uv).x);
+
+          float bit = 0.0;
+
+          if (gSample.a > 0.5 && dGuard < dEnv + 0.02) {
+            float gLuma = gSample.r;
+            float gEdge = gSample.g;
+            float shaped = pow(clamp(gLuma, 0.0, 1.0), 0.85);
+            bit = step(threshold + 0.012, shaped);
+            if (gEdge > 0.18 && gLuma > 0.04) {
+              bit = (shaped > 0.48) ? 1.0 : 0.0;
+            }
+          } else {
+            float luma = getEnvLuma(uv);
+            float grain = (hash(gl_FragCoord.xy + floor(uTime * 12.0)) - 0.5) * (0.026 + uDangerNorm * 0.08);
+            bit = step(threshold + 0.015, luma + grain);
+
+            if (luma > 0.045) {
+              float dR = getEnvDepth(uv + vec2(texel.x, 0.0));
+              float dL = getEnvDepth(uv - vec2(texel.x, 0.0));
+              float dU = getEnvDepth(uv + vec2(0.0, texel.y));
+              float dD = getEnvDepth(uv - vec2(0.0, texel.y));
+
+              float depthDiff = max(
+                max(abs(dEnv - dR), abs(dEnv - dL)),
+                max(abs(dEnv - dU), abs(dEnv - dD))
+              );
+              float distFade = clamp(1.0 - (dEnv / 17.0), 0.0, 1.0);
+              float depthEdge = step(0.11 + dEnv * 0.028, depthDiff) * distFade;
+
+              float lR = getEnvLuma(uv + vec2(texel.x, 0.0));
+              float lD = getEnvLuma(uv - vec2(0.0, texel.y));
+              float lumaDiff = max(abs(luma - lR), abs(luma - lD));
+              float lumaEdge = step(0.085, lumaDiff) * distFade;
+
+              if (max(depthEdge, lumaEdge) > 0.5 && dEnv < 16.5) {
+                bit = (luma > 0.44) ? 0.0 : 1.0;
+              }
+            }
+          }
+
+          // 隠れすぎカウンター：画面四隅から暗赤ディザが脈打つ
+          if (uPulseVignette > 0.02) {
+            float edgeDist = length((vUv - 0.5) * vec2(1.0, 1.35));
+            float vigStrength = smoothstep(0.62 - uPulseVignette * 0.34, 0.85, edgeDist) * uPulseVignette;
+            if (vigStrength > threshold * 0.95) {
+              bit = 1.0;
+            }
+          }
+
+          // 窓ガラス破砕の一瞬フラッシュ
+          if (uGlassFlash > 0.05) {
+            float crack = step(0.5, hash(gl_FragCoord.xy * 0.25 + uTime));
+            bit = max(bit, step(1.0 - uGlassFlash, crack));
+          }
+
+          // 捕獲直前の赤ノイズ混入
+          if (uRedNoise > 0.01) {
+            float staticN = hash(gl_FragCoord.xy + floor(uTime * 50.0));
+            if (staticN < uRedNoise) bit = step(0.45, hash(gl_FragCoord.xy * 1.7 + uTime));
+          }
+
+          gl_FragColor = vec4(mix(vec3(0.0), crimson, bit), 1.0);
+        }
+      `,
+    });
+
+    postScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), compositeMaterial));
+
+    // =========================================================
+    // 6. ゲーム状態（危険度0-100 / 窓下潜伏 / 捕獲＆赤ノイズ / 脱出）
+    // =========================================================
+    const NIGHTMARE_STAGES = [
+      'STAGE 04 // 旧トンネル',
+      'STAGE 07 // 夜の森',
+      'STAGE 11 // 深夜のコンビニ',
+      'STAGE 14 // 無人駅',
+      'STAGE 19 // 夜の体育館',
+      'STAGE 23 // 病院の地下廊下',
+      'STAGE 28 // 霧の踏切',
+      'STAGE 33 // 事故物件 204号室',
+      'STAGE 37 // 神社の階段',
+    ];
+
+    const GOAL_DIST = 45.0;
+
+    // フェーズ: 'PLAY' | 'KILL' | 'RED_NOISE' | 'TRANSITION' | 'CLEAR'
+    let gamePhase = 'PLAY';
+    let walkDist = 0;
+    let danger = 8;               // 0〜100
+    let guardianDist = 9.5;       // プレイヤー前方からの距離(m)
+    let guardianSideX = 0.0;      // 天井上の左右オフセット
+    let hideStress = 0;           // 隠れすぎカウンター(0〜100)
+    let windowHideTimer = 0;      // 窓下潜伏で耐えている秒数
+    let isWindowHiding = false;
+    let windowCleared = false;
+    let killTimer = 0;
+    let glassFlash = 0;
+
+    // 入力状態
+    let isPressing = false;
+    let pressHoldMs = 0;
+    const HOLD_THRESHOLD_MS = 140;
+    let lastPointerX = 0;
+    let lastPointerY = 0;
+
+    let targetYaw = 0;
+    let targetPitch = 0.06;
+    let camYaw = 0;
+    let camPitch = 0.06;
+    let camX = 0;
+    let camY = 1.52;
+    let torchYaw = 0;
+    let torchPitch = 0.06;
+
+    // 照明タイマー
+    let flashFlickerTimer = 0;
+    let flashPower = 1.0;
+    let ceilCooldown = 2.8;
+    let ceilBurstLeft = 0;
+    let ceilPower = 0;
+    let prevCeilLit = false;
+
+    // 7fps コマ送り
+    let stepAccum = 0;
+    let steppedTime = 0;
+    let crawlPhase = 0;
+    const STEP_DT = 1 / 7;
+
+    function resetStage() {
+      gamePhase = 'PLAY';
+      walkDist = 0;
+      danger = 8;
+      guardianDist = 9.5;
+      guardianSideX = 0.0;
+      hideStress = 0;
+      windowHideTimer = 0;
+      isWindowHiding = false;
+      windowCleared = false;
+      killTimer = 0;
+      glassFlash = 0;
+      targetYaw = 0;
+      targetPitch = 0.06;
+      camYaw = 0;
+      camPitch = 0.06;
+      camX = 0;
+      camY = 1.52;
+      isPressing = false;
+      pressHoldMs = 0;
+      overlay.classList.remove('show');
+    }
+
+    function triggerKill(fromWindowBreak = false) {
+      if (gamePhase !== 'PLAY') return;
+      gamePhase = 'KILL';
+      killTimer = 0;
+      danger = 100;
+      isPressing = false;
+      isWindowHiding = false;
+      if (fromWindowBreak) glassFlash = 1.0;
+    }
+
+    function triggerClear() {
+      gamePhase = 'CLEAR';
+      isPressing = false;
+      overlayTitle.textContent = 'STAGE 01 ESCAPED';
+      overlaySub.innerHTML = '夜の学校から脱出した。<br>連続脱出：1 / 3<br>次の悪夢へ続く…';
+      overlayBtn.textContent = 'もう一度 STAGE 01 を歩く';
+      overlay.classList.add('show');
+    }
+
+    overlayBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      resetStage();
+    });
+
+    canvas.addEventListener('pointerdown', (e) => {
+      if (gamePhase !== 'PLAY') return;
+      e.preventDefault();
+      isPressing = true;
+      pressHoldMs = 0;
+      lastPointerX = e.clientX;
+      lastPointerY = e.clientY;
+    });
+
+    window.addEventListener('pointermove', (e) => {
+      if (!isPressing || gamePhase !== 'PLAY') return;
+      const dx = e.clientX - lastPointerX;
+      const dy = e.clientY - lastPointerY;
+      lastPointerX = e.clientX;
+      lastPointerY = e.clientY;
+
+      targetYaw = Math.max(-0.85, Math.min(0.85, targetYaw - dx * 0.0045));
+      targetPitch = Math.max(-0.32, Math.min(0.55, targetPitch - dy * 0.004));
+    });
+
+    const release = () => {
+      isPressing = false;
+      pressHoldMs = 0;
+    };
+    window.addEventListener('pointerup', release);
+    window.addEventListener('pointercancel', release);
+
+// =========================================================
+// 7. メインループ
+// =========================================================
+let lastTime = performance.now();
+
+function animate(now) {
+const dt = Math.min(0.05, (now - lastTime) / 1000);
+lastTime = now;
+const timeSec = now * 0.001;
+
+let isMoving = false;
+let isQuietHide = false;
+let lightOn = true;
+let redNoiseVal = 0.0;
+let pulseVigVal = 0.0;
+let killBoostVal = 0.0;
+
+if (glassFlash > 0) glassFlash = Math.max(0, glassFlash - dt * 3.8);
+
+// -------------------------------------------------------
+// PLAY フェーズ：操作 × 危険度 × 番人AI（天井這い寄り）
+// -------------------------------------------------------
+if (gamePhase === 'PLAY') {
+if (isPressing) {
+pressHoldMs += dt * 1000;
+if (pressHoldMs >= HOLD_THRESHOLD_MS) {
+isMoving = true;
+}
+}
+
+// 指を離したときの挙動（危険度で自動分岐）
+if (!isPressing) {
+if (danger >= 90) {
+isWindowHiding = true;
+lightOn = false;
+} else if (danger >= 50) {
+isWindowHiding = false;
+windowHideTimer = 0;
+isQuietHide = true;
+lightOn = false;
+} else {
+isWindowHiding = false;
+windowHideTimer = 0;
+windowCleared = false;
+lightOn = true; // 平穏時は立ち止まって照らせる
+}
+} else {
+// 危険度90以上で無理に動こうとすると足音で即死コース
+if (isWindowHiding &&!windowCleared) {
+danger += 38 * dt;
+}
+isWindowHiding = false;
+windowHideTimer = 0;
+lightOn = true;
+}
+
+// 移動とゴール判定
+if (isMoving) {
+walkDist += 2.15 * dt;
+if (walkDist >= GOAL_DIST) {
+triggerClear();
+}
+}
+
+// 番人の接近＆危険度の増減ロジック
+if (isWindowHiding) {
+// 窓の下へ緊急潜伏中
+windowHideTimer += dt;
+hideStress = Math.min(100, hideStress + 16.5 * dt);
+
+// 約2.8秒耐えれば頭上をやり過ごして危険度が急低下
+if (windowHideTimer >= 2.8 &&!windowCleared) {
+windowCleared = true;
+danger = Math.max(38, danger - 54);
+guardianDist = 8.2;
+hideStress = Math.max(0, hideStress - 35);
+}
+
+// 隠れすぎカウンターが限界に達すると窓を割って引きずり出される
+if (hideStress >= 100) {
+triggerKill(true);
+}
+} else if (isQuietHide) {
+// 危険度50-89：消灯静止でやり過ごし中
+danger = Math.max(12, danger - 15.0 * dt);
+guardianDist = Math.min(11.0, guardianDist + 1.1 * dt);
+hideStress = Math.min(100, hideStress + 11.0 * dt);
+if (hideStress >= 100) {
+// 隠れすぎペナルティ：居場所を確信される
+danger = 94;
+guardianDist = 2.0;
+}
+} else {
+// 探索・前進中：隠れストレス回復
+hideStress = Math.max(0, hideStress - 24.0 * dt);
+
+if (isMoving) {
+// 歩くと番人が天井を這い寄ってくる
+const approachSpeed = 0.85 + (danger / 100) * 1.15;
+guardianDist = Math.max(1.25, guardianDist - approachSpeed * dt);
+danger += (7.5 + (1.0 / Math.max(1.2, guardianDist)) * 18.0) * dt;
+} else {
+// 立ち止まってライトを点けている間も、距離が近いとじわじわ上がる
+guardianDist = Math.max(1.5, guardianDist - 0.35 * dt);
+danger += (guardianDist < 4.5? 7.5: 2.0) * dt;
+}
+}
+
+danger = Math.max(0, Math.min(100, danger));
+if (danger >= 100) {
+triggerKill(false);
+}
+
+// 心拍ディザの脈打ち（危険度75以上 or 隠れストレス30以上）
+const stressNorm = Math.max(hideStress / 100, Math.max(0, (danger - 70) / 30));
+if (stressNorm > 0.15) {
+const bpm = 1.6 + stressNorm * 2.8;
+const beat = Math.pow(0.5 + 0.5 * Math.sin(timeSec * Math.PI * 2 * bpm), 4.0);
+pulseVigVal = stressNorm * (0.35 + 0.65 * beat);
+}
+
+// HUD更新
+stateText.textContent = `ST01 // ${Math.min(GOAL_DIST, walkDist).toFixed(0)}/${GOAL_DIST}m`;
+dangerText.textContent = `危険度: ${Math.floor(danger)}`;
+dangerBar.style.width = `${Math.floor(danger)}%`;
+
+if (isWindowHiding) {
+statusMsg.textContent = hideStress > 65
+? ''
+: '息を殺してやり過ごせ…';
+} else if (isQuietHide) {
+statusMsg.textContent = '気配が去るのを待て…';
+} else if (danger >= 90) {
+statusMsg.textContent = '指を離して窓の下へ隠れろ！';
+} else if (danger >= 50) {
+statusMsg.textContent = '指を離してライトを消せ';
+} else {
+statusMsg.textContent = '長押し：前進＆指ずらしで照らす ／ 離す：静止';
+}
+}
+
+// -------------------------------------------------------
+// KILL & RED_NOISE フェーズ：急接近 → 全面赤ノイズ → 別ステージ遷移
+// -------------------------------------------------------
+if (gamePhase === 'KILL') {
+killTimer += dt;
+lightOn = true;
+killBoostVal = 1.0;
+
+// 0.0〜0.75秒：番人が目の前まで急降下して激しく痙攣
+const p = Math.min(1, killTimer / 0.28);
+guardianDist = 1.8 - p * 1.28; // 0.52mの至近距離へ
+guardianSideX = 0;
+
+// カメラを番人の顔へ強制固定＋激しい画面揺れ
+targetYaw = (Math.random() - 0.5) * 0.16;
+targetPitch = 0.22 + (Math.random() - 0.5) * 0.14;
+pulseVigVal = 0.95;
+
+if (killTimer > 0.45) {
+redNoiseVal = Math.min(1.0, (killTimer - 0.45) / 0.35);
+}
+if (killTimer >= 0.85) {
+gamePhase = 'RED_NOISE';
+killTimer = 0;
+}
+} else if (gamePhase === 'RED_NOISE') {
+killTimer += dt;
+redNoiseVal = 1.0;
+statusMsg.textContent = 'SIGNAL LOST';
+
+if (killTimer >= 1.25) {
+gamePhase = 'TRANSITION';
+const nextStage = NIGHTMARE_STAGES[Math.floor(Math.random() * NIGHTMARE_STAGES.length)];
+overlayTitle.textContent = 'AWAKENING...';
+overlaySub.innerHTML = `捕まった。<br>悪夢が別の場所へ切り替わる——<br><br><strong>${nextStage}</strong>`;
+overlayBtn.textContent = 'STAGE 01 へ戻る（再テスト）';
+overlay.classList.add('show');
+}
+}
+
+      // -------------------------------------------------------
+      // カメラ＆懐中電灯の更新
+      // -------------------------------------------------------
+      const goalCamX = isWindowHiding ? -0.96 : (isMoving ? Math.cos(walkDist * 2.2) * 0.016 : 0);
+      const goalCamY = isWindowHiding ? 0.60 : (1.52 + (isMoving ? Math.sin(walkDist * 4.4) * 0.04 : Math.sin(timeSec * 1.4) * 0.006));
+      const goalYaw = isWindowHiding ? 0.62 : targetYaw;
+      const goalPitch = isWindowHiding ? 0.46 : targetPitch;
+
+      const camLerp = Math.min(1, dt * (isWindowHiding ? 11.0 : 8.0));
+      camX += (goalCamX - camX) * camLerp;
+      camY += (goalCamY - camY) * camLerp;
+      camYaw += (goalYaw - camYaw) * camLerp;
+      camPitch += (goalPitch - camPitch) * camLerp;
+
+      const torchLerp = Math.min(1, dt * 4.2);
+      torchYaw += (goalYaw - torchYaw) * torchLerp;
+      torchPitch += (goalPitch - torchPitch) * torchLerp;
+
+      const loopSpan = SEG_LEN * 2;
+      const loopZ = -(walkDist % loopSpan);
+
+      camera.position.set(camX, camY, loopZ);
+      camera.rotation.order = 'YXZ';
+      camera.rotation.set(camPitch, camYaw, 0);
+
+      // 窓下潜伏時だけ頭上の窓枠をうっすら起こす
+      windowMoonLight.position.set(-1.35, 2.0, loopZ - 0.6);
+      windowMoonLight.intensity = isWindowHiding ? 0.42 : 0.0;
+
+      // 懐中電灯位置・向き
+      const handSwingX = isMoving ? Math.cos(walkDist * 2.2) * 0.05 : Math.sin(timeSec * 1.3) * 0.01;
+      const handSwingY = isMoving ? Math.abs(Math.sin(walkDist * 2.2)) * -0.04 : Math.cos(timeSec * 1.1) * 0.008;
+
+      const localTorchOffset = new THREE.Vector3(0.22 + handSwingX, -0.24 + handSwingY, -0.34);
+      localTorchOffset.applyEuler(camera.rotation);
+      const torchPos = camera.position.clone().add(localTorchOffset);
+
+      const aimSwayX = isMoving ? Math.cos(walkDist * 2.2) * 0.35 : Math.sin(timeSec * 1.2) * 0.16;
+      const aimSwayY = isMoving ? Math.sin(walkDist * 4.4) * 0.2 : Math.cos(timeSec * 0.9) * 0.10;
+      const aimDist = 6.5;
+      const aimPoint = new THREE.Vector3(
+        camera.position.x - Math.sin(torchYaw) * aimDist + aimSwayX,
+        camera.position.y - 0.08 + Math.sin(torchPitch) * aimDist * 0.9 + aimSwayY,
+        camera.position.z - Math.cos(torchYaw) * aimDist
+      );
+
+      torchRig.visible = lightOn && gamePhase !== 'RED_NOISE';
+      torchRig.position.copy(torchPos);
+      torchRig.lookAt(aimPoint);
+
+      spotCore.position.copy(torchPos);
+      spotSpill.position.copy(torchPos);
+      spotTarget.position.copy(aimPoint);
+
+      // 危険度が高いほど懐中電灯がジジッと不安定になる
+      if (!lightOn) {
+        flashPower = 0.0;
+      } else if (danger >= 45 || gamePhase === 'KILL') {
+        flashFlickerTimer -= dt;
+        if (flashFlickerTimer <= 0) {
+          const r = Math.random();
+          const instability = gamePhase === 'KILL' ? 0.65 : (danger - 40) / 100;
+          if (r < instability * 0.35) {
+            flashPower = 0.04;
+            flashFlickerTimer = 0.04 + Math.random() * 0.10;
+          } else if (r < instability * 0.75) {
+            flashPower = 0.35 + Math.random() * 0.45;
+            flashFlickerTimer = 0.04 + Math.random() * 0.08;
+          } else {
+            flashPower = 1.0;
+            flashFlickerTimer = 0.25 + Math.random() * 0.8;
+          }
+        }
+      } else {
+        flashPower = 1.0 + Math.sin(timeSec * 9.0) * 0.015;
+      }
+
+      spotCore.intensity = 8.5 * flashPower;
+      spotSpill.intensity = 2.2 * flashPower;
+      beamConeMat.opacity = 0.055 * flashPower;
+      torchRimMat.color.setScalar(0.85 * flashPower);
+
+      // 天井蛍光灯のたまのチカチカ（消えた瞬間に番人が明滅ワープ接近する）
+      if (ceilBurstLeft > 0) {
+        ceilBurstLeft -= dt;
+        ceilPower = Math.random() > 0.42 ? (0.45 + Math.random() * 0.55) : 0.0;
+      } else {
+        ceilPower = 0.0;
+        ceilCooldown -= dt;
+        if (ceilCooldown <= 0) {
+          ceilBurstLeft = 0.25 + Math.random() * 0.45;
+          ceilCooldown = 2.8 + Math.random() * 4.2;
+        }
+      }
+      const isCeilLitNow = ceilPower > 0.2;
+      // 蛍光灯が消えた瞬間に、平穏〜中危険度なら少しだけワープ接近
+      if (prevCeilLit && !isCeilLitNow && gamePhase === 'PLAY' && !isWindowHiding && !isQuietHide && guardianDist > 3.2) {
+        guardianDist = Math.max(2.6, guardianDist - 0.85);
+        guardianSideX = (Math.random() - 0.5) * 0.55;
+      }
+      prevCeilLit = isCeilLitNow;
+
+      const ceilZ = loopZ - 5.2;
+      ceilFlickerEnv.position.set(0, 2.75, ceilZ);
+      ceilFlickerEnv.intensity = 2.4 * ceilPower;
+      const tv = Math.floor(45 + 210 * ceilPower);
+      mat.tubeFlicker.color.setRGB(tv / 255, tv / 255, tv / 255);
+
+      // -------------------------------------------------------
+      // 番人の7fpsコマ送り＋這い寄り＋痙攣更新
+      // -------------------------------------------------------
+      stepAccum += dt;
+      if (stepAccum >= STEP_DT) {
+        steppedTime += stepAccum;
+        // 危険度が高いほど這い寄りテンポが速くなる
+        const crawlSpeed = (gamePhase === 'KILL') ? 16.0 : (3.2 + (danger / 100) * 6.5);
+        crawlPhase += stepAccum * crawlSpeed;
+        stepAccum = 0;
+
+        guardianShaderMat.uniforms.uSteppedTime.value = steppedTime;
+        guardianShaderMat.uniforms.uCrawlPhase.value = crawlPhase;
+      }
+
+      // 懐中電灯が番人に当たっているか判定（当たっていると頭部が高速痙攣）
+      const torchDir = aimPoint.clone().sub(torchPos).normalize();
+      const toGuardian = guardianPlane.position.clone().sub(torchPos).normalize();
+      const hitCos = torchDir.dot(toGuardian);
+      const isLitByFlash = lightOn && flashPower > 0.3 && hitCos > 0.90 && guardianDist < 9.0;
+
+      const spasmTarget = (gamePhase === 'KILL') ? 1.0 : (isLitByFlash ? 0.85 : (danger > 70 ? 0.35 : 0.0));
+      guardianShaderMat.uniforms.uSpasm.value = spasmTarget;
+      guardianShaderMat.uniforms.uKillBoost.value = killBoostVal;
+
+      // 番人の空間位置（這い寄りの左右揺れ＋捕獲時の急降下）
+      const crawlRoll = Math.sin(crawlPhase) * (gamePhase === 'KILL' ? 0.12 : 0.08);
+      const crawlSwayX = Math.sin(crawlPhase) * 0.14;
+      const crawlDropY = (gamePhase === 'KILL')
+        ? 1.55
+        : (2.96 - GUARDIAN_H * 0.5 + Math.abs(Math.cos(crawlPhase)) * 0.05);
+
+      guardianPlane.visible = !isWindowHiding || windowHideTimer < 2.4;
+      guardianPlane.position.set(
+        isWindowHiding ? -1.45 : (guardianSideX + crawlSwayX),
+        isWindowHiding ? 2.15 : crawlDropY,
+        loopZ - guardianDist
+      );
+      guardianPlane.rotation.set(0, isWindowHiding ? Math.PI / 2 : 0, crawlRoll);
+
+      guardianShaderMat.uniforms.uTorchPos.value.copy(torchPos);
+      guardianShaderMat.uniforms.uTorchDir.value.copy(torchDir);
+      guardianShaderMat.uniforms.uFlashPower.value = flashPower;
+      guardianShaderMat.uniforms.uCeilPos.value.set(0, 2.75, ceilZ);
+      guardianShaderMat.uniforms.uCeilPower.value = ceilPower;
+
+      // 非常口サイン（ゴールに近づくほど手前に見える）
+      const remDist = Math.max(1.2, GOAL_DIST - walkDist);
+      exitBox.visible = Math.floor(now / 1100) % 3 !== 0;
+      exitBox.position.z = loopZ - Math.min(15.5, remDist);
+
+      // 浮遊胞子（危険度50以上で減速、75以上でピタッと止まり逆流する）
+      const posAttr = dustGeo.attributes.position;
+      const dustFlowY = danger >= 75 ? 0.0028 : (danger >= 50 ? 0.0 : -0.0014);
+      const dustFlowX = danger >= 60 ? 0.0003 : 0.002;
+      for (let i = 0; i < DUST_COUNT; i++) {
+        const seed = dustSeeds[i];
+        let x = posAttr.getX(i) + Math.sin(timeSec * 0.9 + seed) * dustFlowX;
+        let y = posAttr.getY(i) + dustFlowY;
+        let z = posAttr.getZ(i);
+        if (y < 0.15) y = 2.75;
+        if (y > 2.85) y = 0.25;
+        if (z > loopZ + 0.5) z -= 14.5;
+        if (z < loopZ - 14.0) z += 14.5;
+        posAttr.setXYZ(i, x, y, z);
+      }
+      posAttr.needsUpdate = true;
+
+      // ポストプロセス uniform 更新
+      compositeMaterial.uniforms.uTime.value = timeSec;
+      compositeMaterial.uniforms.uDangerNorm.value = danger / 100;
+      compositeMaterial.uniforms.uPulseVignette.value = pulseVigVal;
+      compositeMaterial.uniforms.uRedNoise.value = redNoiseVal;
+      compositeMaterial.uniforms.uGlassFlash.value = glassFlash;
+
+      // レンダリング3パス
+      renderer.setRenderTarget(envTarget);
+      renderer.setClearColor(0x000000, 1);
+      renderer.clear(true, true, false);
+      renderer.render(envScene, camera);
+
+      renderer.setRenderTarget(guardianTarget);
+      renderer.setClearColor(0x000000, 0);
+      renderer.clear(true, true, false);
+      renderer.render(guardianScene, camera);
+
+      renderer.setRenderTarget(null);
+      renderer.setClearColor(0x000000, 1);
+      renderer.clear(true, false, false);
+      renderer.render(postScene, postCamera);
+
+      requestAnimationFrame(animate);
+    }
+
+    requestAnimationFrame(animate);
+  </script>
+</body>
+</html>
